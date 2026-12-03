@@ -28,6 +28,28 @@ set up to keep it that way. A local `.env` may still hold keys from the hosted
 work; nothing here reads it any more, and `scripts/check-release.py` fails if
 any of its values appear in a tracked file. Never commit one.
 
+Secret scanning with push protection is on for the repository, so a push that
+carries a recognised key is refused. Remove the key from the commit; do not
+bypass the block.
+
+## Branches and pull requests
+
+`main` is protected by a ruleset: no direct pushes, no force-pushes, no
+deletion. Every change goes through a pull request, which cannot merge until
+CI's five checks pass (Tests, Format and lint, Dependency advisories, Accuracy
+(GBA test ROMs), WebAssembly build). No approval is required, so the owner can
+merge their own pull request once it is green.
+
+- Branch each change from an up-to-date `main`, not from another feature
+  branch. Stacking pull requests on one another left five of them open for
+  months, because none could land until the bottom one did.
+- Keep one branch per pull request. Merged branches are deleted
+  automatically; delete a local branch once its pull request has merged.
+- Dependabot opens its own pull requests for security fixes. Treat them like
+  any other: let CI run, then merge or close them; do not leave them open.
+- If you rename a CI job, update the ruleset's required checks to match, or
+  every pull request will wait for a check that no longer runs.
+
 ## Running it
 
 ```bash
