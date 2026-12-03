@@ -1,11 +1,12 @@
-import { api, localAddons, localKey, saveLocalAddons, parseManifest } from '/addon-client.js';
+import { localAddons, localKey, saveLocalAddons, parseManifest } from '/addon-client.js';
 import { REGIONS, hex, numberValue, readNumber, scanMemory, starterManifest, searchPattern, scanPattern,
-  FIELD_KINDS, fieldSpec, fieldForm, addSection, updateSection, removeSection, moveSection,
+  FIELD_KINDS, GEN3_FIELDS, fieldSpec, fieldForm, addSection, updateSection, removeSection, moveSection,
   addField, updateField, removeField, moveField, setLead, sectionFields, partyTemplate } from '/workshop-model.js';
-import { memorySheet, builtinSheet, describeRead } from '/memory-sheets.js';
+import { builtinSheet, describeRead } from '/memory-sheets.js';
+import { mountObservations } from '/workshop-observations.js';
 
 // These tools are first-party panels. Shared add-ons remain read-only data.
-export function mountWorkshop({ root, getEmulator, getUser, preview, installed, focusGame, onPreview = () => {} }) {
+export function mountWorkshop({ root, getEmulator, preview, installed, focusGame, onPreview = () => {} }) {
   root.innerHTML = `
     <summary>Add-on workshop <span>Build while you play</span></summary>
     <div class="workshop-body">
@@ -18,10 +19,9 @@ export function mountWorkshop({ root, getEmulator, getUser, preview, installed, 
               <label>Saved readers<select data-saved></select></label><button type="button" data-load>Open reader</button>
               <div class="workshop-actions"><button type="button" data-new>New blank reader</button><button type="button" data-party>Party template</button><button type="button" data-example>Documented example</button></div>
               <label>Import a reader<input data-import type="file" accept=".json,application/json"></label>
-              <a href="/addons?kind=memory_sheet#community" target="_blank" rel="noopener">Browse shared memory sheets</a>
             </div>
           </details>
-          <button type="button" data-finish>Finish &amp; share</button>
+          <button type="button" data-finish>Finish</button>
         </div>
         <p data-game>Load a game in the test player to begin.</p>
       </header>
@@ -54,7 +54,9 @@ export function mountWorkshop({ root, getEmulator, getUser, preview, installed, 
           <div class="workshop-grid">
             <div data-address-label><label>Value address<input data-address placeholder="0x02000000" spellcheck="false"></label><button type="button" data-find-address>Find in game</button></div>
             <label data-size-label hidden>Number size<select data-field-size><option value="u8">8-bit</option><option value="u16" selected>16-bit</option><option value="u32">32-bit</option></select></label>
+            <label data-gen3-label hidden>Which part of the record<select data-gen3-field></select></label>
             <div data-max-label hidden><label>Maximum address<input data-max placeholder="0x02000002" spellcheck="false"></label><button type="button" data-find-max>Find maximum</button></div>
+            <label data-cap-label hidden>Bar out of<input data-cap type="number" min="1" placeholder="leave blank for no bar"></label>
             <label data-length-label hidden>Length in bytes<input data-text-length type="number" min="1" max="64" value="16"></label>
             <label data-literal-label hidden>Fixed text<input data-literal maxlength="256" placeholder="Shown as-is"></label>
           </div>
@@ -75,10 +77,12 @@ export function mountWorkshop({ root, getEmulator, getUser, preview, installed, 
             <p data-search-error role="alert"></p><p data-count role="status">Enter a value to start searching.</p><div class="workshop-results" data-results></div>
           </section>
           <div class="workshop-field-live"><span class="workshop-eyebrow">LIVE VALUE</span><output data-field-live>Choose an address to test this field.</output></div>
+          <button type="button" data-use-observation>Use this address for automation</button>
           <details data-notes><summary>Discovery notes <span class="workshop-muted">optional</span></summary><label>How you verified this value<input data-field-note maxlength="256" placeholder="What it means and when it is valid"></label></details>
           <p data-field-error role="alert"></p>
           <div class="workshop-editor-actions"><button type="button" data-add>Add to reader</button><button type="button" data-add-another>Add &amp; next field</button></div>
         </section>
+        <div data-observation-workspace></div>
         <details class="workshop-advanced" data-advanced><summary>Advanced tools</summary>
           <details class="workshop-diagnostics"><summary>Reader value details</summary><div class="workshop-preview" data-preview>Load a game and add a field to begin.</div></details>
           <label>Reader JSON<textarea data-json rows="12" spellcheck="false"></textarea></label><button type="button" data-apply>Apply JSON</button><a href="/reader-guide" target="_blank" rel="noopener">Format guide</a>
@@ -90,29 +94,32 @@ export function mountWorkshop({ root, getEmulator, getUser, preview, installed, 
       <div class="workshop-finish-heading"><div><span class="workshop-eyebrow">FINISH YOUR READER</span><h3 id="workshop-finish-title" data-finish-title>Your reader</h3></div><button type="button" data-back-build>Back to editing</button></div>
       <p data-share-summary></p><p data-finish-status role="status"></p>
       <section class="workshop-delivery"><h4>Use it yourself</h4><p>Your draft is saved in this browser. Enable it beside your game, or download a copy to keep.</p><div class="workshop-actions"><button type="button" data-save>Save &amp; enable</button><button type="button" data-export>Download JSON</button></div></section>
-      <section class="workshop-publish"><h4>Share with the community</h4><p>Test in a few game situations, then describe what works and any limitations.</p>
-        <label>Description<textarea data-description rows="3" maxlength="2000" placeholder="What it shows, where you tested it, and any limitations"></textarea></label>
-        <div class="workshop-grid"><label>License<select data-license><option>MIT</option><option>Apache-2.0</option><option>CC0-1.0</option><option>CC-BY-4.0</option></select></label></div>
-        <label><input data-sheet type="checkbox"> Also list as a public memory sheet</label><p class="workshop-muted">A sheet lets others reuse your addresses and discovery notes.</p>
-        <p data-account></p><button type="button" data-publish>Publish release</button><p data-share></p>
-      </section>
       <p data-finish-message role="status" aria-live="polite"></p>
     </dialog>
 `;
   const $ = name => root.querySelector(`[data-${name}]`);
+  const observations = mountObservations({ root: $('observation-workspace'), getEmulator });
+  $('use-observation').addEventListener('click', () => act(() => {
+    requireGame();
+    const kind = $('field-type').value;
+    const type = kind === 'bar' ? $('field-size').value : kind;
+    const width = { u8: 1, u16: 2, u32: 4 }[type];
+    if (!width) throw new Error('Automation observations currently support plain unsigned numbers and bar values.');
+    observations.useAddress(numberValue($('address').value, 'u32'), width);
+  }));
   const node = (tag, text) => { const el = document.createElement(tag); el.textContent = text; return el; };
-  let owner, draft = null, previous = null, candidates = null, scanKey = '', gameKey = '', lastFrame = 0, currentEmulator;
+  let draft = null, previous = null, candidates = null, scanKey = '', gameKey = '', lastFrame = 0, currentEmulator;
   let jsonDirty = false, previewKey = '', lastStored = null;
-  let editing = null, dragging = null, categoryEditing = null, categoryCardChanged = false, formBaseline = '', publishing = false;
+  let editing = null, dragging = null, categoryEditing = null, categoryCardChanged = false, formBaseline = '';
   let addressTarget = 'address';
   const searches = new Map();
   const finder = $('finder');
-  const formKeys = ['label', 'field-type', 'address', 'max', 'field-size', 'text-length', 'literal', 'field-note', 'target'];
+  const formKeys = ['label', 'field-type', 'address', 'max', 'field-size', 'gen3-field', 'cap', 'text-length', 'literal', 'field-note', 'target'];
   const rawForm = () => Object.fromEntries(formKeys.map(key => [key, $(key).value]));
   const formChanged = () => !$('field-editor').hidden && JSON.stringify(rawForm()) !== formBaseline;
   const tell = text => { ($('finish-dialog').open ? $('finish-message') : $('message')).textContent = text; };
   function previewMessage(text) { $('preview').textContent = text; onPreview({ status: 'idle', sections: [], error: text }); previewKey = ''; }
-  const draftKey = () => `${localKey(getUser())}:draft`;
+  const draftKey = () => `${localKey()}:draft`;
   const requireGame = () => { const emu = getEmulator(); if (!emu?.hasRom) throw new Error('Load a game in the test player first.'); return emu; };
   function clearSearch() {
     previous = candidates = null; scanKey = '';
@@ -123,21 +130,20 @@ export function mountWorkshop({ root, getEmulator, getUser, preview, installed, 
   }
   function persist() {
     try {
-      const serialized = JSON.stringify({ text: $('json').value, description: $('description').value, license: $('license').value,
+      const serialized = JSON.stringify({ text: $('json').value,
         editor: $('field-editor').hidden ? null : { values: rawForm(), editing, baseline: formBaseline }, name: $('name').value });
       localStorage.setItem(draftKey(), serialized); lastStored = serialized;
       $('storage').textContent = formChanged() ? 'Unfinished field saved in draft' : 'Draft saved in this browser';
     } catch { $('storage').textContent = 'Draft could not be saved'; tell('Browser storage is full. Download your reader to keep a copy.'); }
   }
   function listSaved() {
-    $('saved').replaceChildren(...localAddons(getUser()).map(item => { const option = node('option', item.manifest.display_name); option.value = item.manifest.addon_id; return option; }));
+    $('saved').replaceChildren(...localAddons().map(item => { const option = node('option', item.manifest.display_name); option.value = item.manifest.addon_id; return option; }));
     $('load').disabled = !$('saved').options.length;
   }
   function setDraft(manifest) {
     draft = manifest; jsonDirty = false; previewKey = '';
     $('json').value = manifest ? JSON.stringify(manifest, null, 2) : '';
     $('name').value = manifest?.display_name ?? '';
-    $('sheet').checked = manifest?.$comment?.kind === 'memory_sheet';
     const sections = Array.isArray(manifest?.sections) ? manifest.sections : [];
     $('field-count').textContent = String(sections.reduce((count, section) =>
       count + sectionFields(section).length + (section.card?.lead ? 1 : 0), 0));
@@ -249,7 +255,6 @@ export function mountWorkshop({ root, getEmulator, getUser, preview, installed, 
   });
   function replaceDraft(manifest) {
     stopEditing(); searches.clear(); clearSearch(); setDraft(manifest);
-    $('description').value = ''; $('license').value = 'MIT'; $('share').replaceChildren();
     $('category-editor').hidden = true; $('reader-menu').open = false; persist(); tick();
   }
   const canReplace = () => !($('json').value || formChanged()) || confirm('Replace this draft? Download it from Finish & share first if you want to keep a copy.');
@@ -269,7 +274,7 @@ export function mountWorkshop({ root, getEmulator, getUser, preview, installed, 
     let status;
     try {
       const result = validate();
-      status = result.status === 'active' ? 'Reader is running in the test game.' : result.status === 'incompatible' ? 'Load a compatible game to test this reader before publishing.' : 'Waiting for the game to reach the reader’s readiness condition.';
+      status = result.status === 'active' ? 'Reader is running in the test game.' : result.status === 'incompatible' ? 'Load a compatible game to test this reader.' : 'Waiting for the game to reach the reader’s readiness condition.';
     } catch (error) { status = error.message; }
     $('finish-status').textContent = status; $('finish-message').textContent = '';
     $('finish-dialog').showModal();
@@ -543,17 +548,13 @@ export function mountWorkshop({ root, getEmulator, getUser, preview, installed, 
     const result = preview(draft); if (result.error) throw new Error(result.error); return result;
   }
   async function act(action) { try { synchronize(); await action(); } catch (error) { tell(error.message); } }
-  function accountChanged() {
-    if (owner === (getUser()?.id ?? null)) return;
-    owner = getUser()?.id ?? null;
-    $('finish-dialog').close(); stopEditing(); setDraft(null); previewMessage('Load a game and add a field to begin.'); $('share').replaceChildren();
+  function restoreDraft() {
+    $('finish-dialog').close(); stopEditing(); setDraft(null); previewMessage('Load a game and add a field to begin.');
     $('message').textContent = ''; $('storage').textContent = 'Draft saved in this browser';
-    $('description').value = ''; $('license').value = 'MIT';
     try {
       lastStored = localStorage.getItem(draftKey());
       const saved = JSON.parse(lastStored ?? 'null');
       if (saved) {
-        $('description').value = saved.description ?? ''; $('license').value = saved.license ?? 'MIT';
         if (saved.text) {
           try { setDraft(parseManifest(saved.text)); } catch { $('json').value = saved.text; jsonDirty = true; $('advanced').open = true; }
         }
@@ -569,12 +570,10 @@ export function mountWorkshop({ root, getEmulator, getUser, preview, installed, 
         }
       }
     } catch {}
-    listSaved(); $('publish').disabled = !getUser() || publishing;
+    listSaved();
     updateWorkspace();
-    $('account').textContent = getUser() ? 'Publish a public release under your account. Publishing again updates this reader with a new release.' : 'Sign in using the account menu to publish. You can build and save locally as a guest.';
   }
   function synchronize() {
-    if (owner !== (getUser()?.id ?? null)) accountChanged();
     const emu = getEmulator();
     const header = emu?.hasRom ? Array.from(emu.readMemory(0x080000a0, 32)).join(',') : '';
     if (emu !== currentEmulator || header !== gameKey || (emu && emu.frameCount < lastFrame)) {
@@ -645,11 +644,28 @@ export function mountWorkshop({ root, getEmulator, getUser, preview, installed, 
   }));
   $('field-type').value = 'u16';
 
+  $('gen3-field').replaceChildren(...Object.entries(GEN3_FIELDS).map(([value, spec]) => {
+    const option = node('option', spec.label);
+    option.value = value;
+    return option;
+  }));
+  // Picking "IV — Attack" should not also mean looking up that IVs stop at 31.
+  // Changing the field offers its usual ceiling; clearing the box opts out.
+  $('gen3-field').addEventListener('change', () => {
+    const cap = GEN3_FIELDS[$('gen3-field').value]?.cap;
+    $('cap').value = cap ? String(cap) : '';
+    fieldControls();
+    // `input` fires on a select before `change`, so the sample taken by the
+    // shared listener above used the previous ceiling. Take another.
+    sampleField();
+  });
+
   const TYPE_HELP = {
     bar: 'Two addresses: the value now, and the maximum it is out of. The reader draws a bar and colours it — green, amber, then red as it empties.',
     text: 'Plain ASCII. Most games store menus this way; Pokémon names do not.',
     gen3_text: 'Generation 3 stores names in an alphabet of its own, so a plain text read gives punctuation. This applies the right table. A nickname sits 8 bytes into a party record.',
     gen3_species: 'Species is encrypted and shuffled inside the record, so point this at the START of the 100-byte record, not at a species field. The reader decrypts it and names it from the cartridge.',
+    gen3: 'Moves, EVs, IVs, nature and the rest live in an encrypted block that is shuffled differently for every Pokémon, so you pick the part by name rather than by address. Point this at the START of the 100-byte record. Moves and held items are named from the cartridge; EVs and IVs come with their usual ceiling filled in, so they draw a bar.',
     literal: 'A fixed word. Useful as a heading when the game stores no name.',
     index: 'Which entry this is, counting from one. Only means anything in a repeating category.',
   };
@@ -661,6 +677,8 @@ export function mountWorkshop({ root, getEmulator, getUser, preview, installed, 
     $('address-label').hidden = !spec.address;
     $('size-label').hidden = !spec.size;
     $('max-label').hidden = !spec.max;
+    $('gen3-label').hidden = !spec.gen3;
+    $('cap-label').hidden = !spec.cap;
     $('length-label').hidden = !spec.length;
     $('literal-label').hidden = kind !== 'literal';
     if (!spec.address || (addressTarget === 'max' && !spec.max)) finder.hidden = true;
@@ -685,6 +703,8 @@ export function mountWorkshop({ root, getEmulator, getUser, preview, installed, 
       length: Number($('text-length').value),
       address: spec.address ? numberValue($('address').value, 'u32') : 0,
       max: spec.max ? numberValue($('max').value, 'u32') : null,
+      gen3Field: $('gen3-field').value,
+      cap: spec.cap && $('cap').value.trim() ? Number($('cap').value) : null,
     };
   }
 
@@ -696,6 +716,8 @@ export function mountWorkshop({ root, getEmulator, getUser, preview, installed, 
     $('field-size').value = form.size;
     $('text-length').value = String(form.length);
     $('literal').value = form.literal;
+    $('gen3-field').value = form.gen3Field ?? 'species';
+    $('cap').value = form.cap ? String(form.cap) : '';
     $('field-note').value = form.hint;
     fieldControls();
   }
@@ -731,7 +753,7 @@ export function mountWorkshop({ root, getEmulator, getUser, preview, installed, 
     checkJson(); requireSettledField();
     const base = ensureDraft();
     if (!base.sections.length) setDraft(addSection(base, { title: 'Stats' }));
-    fillForm({ label: '', kind: 'u16', address: 0, max: null, size: 'u16', length: 16, literal: '', hint: '' });
+    fillForm({ label: '', kind: 'u16', address: 0, max: null, size: 'u16', length: 16, literal: '', hint: '', gen3Field: 'species', cap: null });
     if (section !== null) $('target').value = String(section);
     showEditor(); formBaseline = JSON.stringify(rawForm()); persist(); sampleField(); $('label').focus();
   }
@@ -816,7 +838,7 @@ export function mountWorkshop({ root, getEmulator, getUser, preview, installed, 
     const manifest = starterManifest(identity()); if (canReplace()) replaceDraft(manifest);
   }));
   $('load').addEventListener('click', () => act(() => {
-    const item = localAddons(getUser()).find(item => item.manifest.addon_id === $('saved').value);
+    const item = localAddons().find(item => item.manifest.addon_id === $('saved').value);
     if (item && canReplace()) replaceDraft(structuredClone(item.manifest));
   }));
 
@@ -830,20 +852,13 @@ export function mountWorkshop({ root, getEmulator, getUser, preview, installed, 
     const file = $('import').files[0]; if (!file) return;
     if (file.size > 65536) throw new Error('Readers must be at most 64 KiB.');
     if (!canReplace()) return;
-    const capturedOwner = owner; const text = await file.text(); if (capturedOwner !== (getUser()?.id ?? null)) return;
+    const text = await file.text();
     const manifest = parseManifest(text); const result = preview(manifest); if (result.error) throw new Error(result.error);
     replaceDraft(manifest);
   }));
-  for (const key of ['description', 'license']) $(key).addEventListener('input', persist);
-  $('sheet').addEventListener('change', () => act(() => {
-    checkJson(); if (!draft) throw new Error('Build a reader first.');
-    if ($('sheet').checked) draft = memorySheet(draft);
-    else if (draft.$comment?.kind === 'memory_sheet') { delete draft.$comment.kind; }
-    setDraft(draft); persist();
-  }));
   $('save').addEventListener('click', () => act(async () => {
-    validate(); const items = localAddons(getUser()), old = items.find(item => item.manifest.addon_id === draft.addon_id);
-    saveLocalAddons(getUser(), [...items.filter(item => item !== old), { id: old?.id ?? crypto.randomUUID(), enabled: true, manifest: structuredClone(draft) }]);
+    validate(); const items = localAddons(), old = items.find(item => item.manifest.addon_id === draft.addon_id);
+    saveLocalAddons([...items.filter(item => item !== old), { id: old?.id ?? crypto.randomUUID(), enabled: true, manifest: structuredClone(draft) }]);
     persist(); listSaved(); await installed(); tell('Saved and enabled. Your reader is now in the game companion.');
   }));
   $('export').addEventListener('click', () => act(() => {
@@ -852,20 +867,9 @@ export function mountWorkshop({ root, getEmulator, getUser, preview, installed, 
     const a = node('a', ''); a.href = url; a.download = `${draft.addon_id}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
     tell('Reader downloaded. Your browser draft is still available.');
   }));
-  $('publish').addEventListener('click', () => act(async () => {
-    synchronize(); if (!getUser()) throw new Error('Sign in to publish.');
-    const result = validate(); if (result.status === 'incompatible') throw new Error('Load a compatible game and test this reader before publishing.');
-    if (!$('description').value.trim()) throw new Error('Describe what your reader does and where you tested it.');
-    const capturedOwner = owner; publishing = true; $('publish').disabled = true;
-    try {
-      const release = await api('', 'POST', { manifest: structuredClone(draft), description: $('description').value, license: $('license').value });
-      if (capturedOwner !== (getUser()?.id ?? null)) return;
-      const a = node('a', `Release ${release.release} is live — open its community page to share`); a.href = `/addons?id=${encodeURIComponent(release.id)}&release=${release.release}`; a.target = '_blank'; a.rel = 'noopener'; $('share').replaceChildren(a); tell('Published to the community library.');
-    } finally { publishing = false; $('publish').disabled = !getUser(); }
-  }));
   function tick() {
     try {
-      if (owner !== (getUser()?.id ?? null)) accountChanged();
+      observations.update();
       if (!root.open || document.hidden || root.closest('[data-addon-view]')?.hidden) return;
       synchronize();
       const emu = getEmulator(); const rom = emu?.hasRom ? identity() : null;
@@ -891,9 +895,9 @@ export function mountWorkshop({ root, getEmulator, getUser, preview, installed, 
   }
   root.addEventListener('toggle', tick);
   if (location.hash === '#workshop') root.open = true;
-  accountChanged(); setInterval(tick, 500);
-  return { accountChanged, reloadDraft() {
-    try { if (owner === (getUser()?.id ?? null) && localStorage.getItem(draftKey()) === lastStored) return; } catch {}
-    owner = undefined; accountChanged();
+  restoreDraft(); setInterval(tick, 500);
+  return { reloadDraft() {
+    try { if (localStorage.getItem(draftKey()) === lastStored) return; } catch {}
+    restoreDraft();
   } };
 }

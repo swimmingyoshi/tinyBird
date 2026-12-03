@@ -8,6 +8,9 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Tests
@@ -16,9 +19,6 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-          targets: wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
 
@@ -26,23 +26,64 @@ jobs:
       # the web server do not, so CI builds what it can check rather than
       # pulling in a display server to compile a binary it never runs.
       - name: Build
-        run: cargo build -p tinybird-core -p tinybird-addons -p tinybird-games -p tinybird-web
+        run: cargo build --locked -p tinybird-core -p tinybird-addons -p tinybird-games -p tinybird-web -p tinybird-runtime
 
       - name: Unit tests
-        run: cargo test -p tinybird-core -p tinybird-addons -p tinybird-games -p tinybird-web
+        run: cargo test --locked -p tinybird-core -p tinybird-addons -p tinybird-games -p tinybird-web -p tinybird-runtime
 
-      # Reporting only. The core carries a lint backlog that predates this
-      # workflow, and because the crates share a workspace its warnings surface
-      # when the others are linted too — so there is no subset that could be
-      # gated honestly today. Clear the backlog, then add `-- -D warnings`.
-      # A gate nobody can pass gets switched off rather than fixed.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Release hygiene and the local server
+        run: |
+          python scripts/check-release.py
+          python tests/server_smoke.py target/debug/tinybird-web
+          python examples/python/test_tinybird.py
+
+      - name: Optional training environment contract
+        run: |
+          python -m pip install "gymnasium>=1.0,<2"
+          python examples/python/test_training.py
+
+  lint:
+    name: Format and lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Pinned, unlike the other jobs. A new stable release brings new lints,
+      # and a gate that starts failing on a commit that changed nothing teaches
+      # people to ignore it. Raise this deliberately, with the fixes it asks for.
+      - uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      # A gate. What is deliberately allowed is listed once, with reasons, under
+      # `[workspace.lints.clippy]` in Cargo.toml. The desktop frontend is left
+      # out for the same reason it is not built above: it needs a windowing and
+      # audio stack this runner does not have. Lint it locally with
+      # `cargo clippy --workspace --all-targets -- -D warnings`.
       - name: Clippy
-        continue-on-error: true
-        run: cargo clippy --workspace --all-targets
+        run: cargo clippy --locked --workspace --exclude tinybird-desktop --all-targets -- -D warnings
 
-      # No `cargo fmt --check` yet: the tree predates one and a formatting pass
-      # would bury real changes under a diff nobody can review. Run `cargo fmt`
-      # once on a quiet commit, then add the gate here.
+      - name: Clippy (WebAssembly)
+        run: cargo clippy --locked -p tinybird-wasm --target wasm32-unknown-unknown -- -D warnings
+
+  audit:
+    name: Dependency advisories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@cargo-audit
+      # Checks Cargo.lock against the RustSec advisory database.
+      - name: cargo audit
+        run: cargo audit
 
   accuracy:
     name: Accuracy (GBA test ROMs)
@@ -53,7 +94,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Fetch test ROMs
-        run: ./scripts/fetch-test-roms.sh
+        # Through `bash` rather than by path: the script is committed from
+        # Windows without its executable bit, and running it directly failed
+        # this job with exit 126 on every push.
+        run: bash scripts/fetch-test-roms.sh
 
       # A gate. Every ROM in the suite passes, so a failure here is a
       # regression rather than a known gap.
