@@ -71,6 +71,7 @@ const el = {
   liveTitle: $("live-title"),
   liveNote: $("live-note"),
   vaultList: $("vault-list"),
+  vaultCount: $("vault-count"),
   vaultNote: $("vault-note"),
   footPerf: $("foot-perf"),
   footMsg: $("foot-msg"),
@@ -1666,7 +1667,10 @@ function renderSnapshot(snapshot) {
   paintAddonStatus(snapshot);
   lastSnapshot = snapshot;
 
-  if (!snapshot || !snapshot.rom) {
+  // The core answers a snapshot even with the slot empty, reading whatever the
+  // empty cartridge space returns as a header: a one-letter title, a bad
+  // checksum, a "missing" boot logo. With no cartridge in, describe nothing.
+  if (!snapshot || !snapshot.rom || !emu?.hasRom) {
     el.cart.hidden = true;
     showAddon(false);
     // The right rail carries saves whether or not a game is loaded, so the
@@ -2141,6 +2145,8 @@ function ejectRom() {
   // Back to the "no cartridge" rail, and a black screen rather than the last
   // frame of a game that is no longer in the machine.
   renderSnapshot(null);
+  el.footPerf.textContent = "";
+  markLibraryOverflow();
   frameCtx.clearRect(0, 0, 240, 160);
   blit();
   // The same words the bar carries before anything is loaded, because that is
@@ -2512,7 +2518,18 @@ async function loadLibrary() {
   }
   el.vaultList.hidden = entries.length === 0;
   el.vaultList.replaceChildren(...entries.map(renderLibraryRow));
+  el.vaultCount.hidden = entries.length === 0;
+  el.vaultCount.textContent = `${entries.length} ${entries.length === 1 ? "game" : "games"} in your ROM folder`;
+  markLibraryOverflow();
 }
+
+/** Fade the list's lower edge while some of it is scrolled out of view. */
+function markLibraryOverflow() {
+  const list = el.vaultList;
+  list.dataset.more = String(list.scrollTop + list.clientHeight < list.scrollHeight - 2);
+}
+el.vaultList.addEventListener("scroll", markLibraryOverflow, { passive: true });
+window.addEventListener("resize", markLibraryOverflow);
 
 function renderLibraryRow(asset) {
   const item = document.createElement("li");

@@ -36,7 +36,7 @@
            than under it: this is the line you check while playing, and at the
            bottom of a tall page it was usually scrolled out of view. -->
       <div class="status">
-        <span class="status__perf" id="foot-perf">—</span>
+        <span class="status__perf" id="foot-perf"></span>
         <span class="status__msg" id="foot-msg" role="status" aria-live="polite"></span>
       </div>
 
@@ -94,6 +94,7 @@
                   <p class="screen__empty-body">
                     Open a Game Boy Advance ROM, or drag a <code>.gba</code> file onto this page.
                   </p>
+                  <p class="vault__count" id="vault-count" hidden></p>
                   <ul class="vault__list" id="vault-list">
                     <li class="vault__empty" id="vault-empty">Looking for ROMs…</li>
                   </ul>
@@ -311,8 +312,6 @@
               </div>
       </div>
 
-           and applied by theme.js on every page, so this one panel dresses the
-           whole site, not just the playroom. -->
       <!-- Appearance. The theme and the background are stored on the device
            and applied by theme.js on every page, so this one panel dresses the
            whole site, not just the playroom. -->

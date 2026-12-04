@@ -623,17 +623,8 @@ fn draw_gradient_background(
             buf[row_start..row_start + buf_w].fill(stripe);
         }
     }
-
-    let glow_x = buf_w / 6;
-    let glow_w = (buf_w / 10).max(6);
-    for y in 0..buf_h {
-        let glow_color = lerp_color(accent, top, y, buf_h.saturating_mul(2));
-        for x in glow_x..(glow_x + glow_w).min(buf_w) {
-            if (x + y / 6) % 7 == 0 {
-                buf[y * buf_w + x] = glow_color;
-            }
-        }
-    }
+    // A diagonal-dot "glow" band used to run down a column a sixth of the way
+    // across. It read as a rendering fault rather than decoration, so it went.
 }
 
 fn draw_detached_addon_background(
@@ -1764,19 +1755,29 @@ fn draw_firered_party_panel(
         snapshot.party.len(),
         snapshot.party_base_address
     );
+    let fits = (panel_w + 1) / (CHAR_W + 1);
     draw_text(
-        buf, buf_w, buf_h, panel_x, panel_y, &summary, 1, muted, panel_bg,
+        buf,
+        buf_w,
+        buf_h,
+        panel_x,
+        panel_y,
+        &short_label(&summary, fits),
+        1,
+        muted,
+        panel_bg,
     );
 
     if snapshot.party.is_empty() {
-        draw_text(
+        draw_wrapped(
             buf,
             buf_w,
             buf_h,
             panel_x,
             panel_y + 22,
+            panel_w,
+            panel_bottom,
             "Your party is currently empty.",
-            1,
             ink,
             panel_bg,
         );
@@ -1981,15 +1982,16 @@ fn draw_firered_encounter_panel(
                 panel_bottom,
                 area,
             );
-            if area.encounter_groups.is_empty() && y + 12 <= panel_bottom {
-                draw_text(
+            if area.encounter_groups.is_empty() {
+                draw_wrapped(
                     buf,
                     buf_w,
                     buf_h,
                     panel_x,
                     y,
+                    panel_w,
+                    panel_bottom,
                     "Try a route, cave, water, or grass area.",
-                    1,
                     muted,
                     panel_bg,
                 );
@@ -2684,20 +2686,19 @@ fn draw_firered_area_panel(
     y += 14;
 
     if area.encounter_groups.is_empty() {
-        if y + 10 <= panel_bottom {
-            draw_text(
-                buf,
-                buf_w,
-                buf_h,
-                panel_x,
-                y,
-                "No wild encounters listed here yet.",
-                1,
-                muted,
-                panel_bg,
-            );
-        }
-        return y + 14;
+        let end = draw_wrapped(
+            buf,
+            buf_w,
+            buf_h,
+            panel_x,
+            y,
+            panel_w,
+            panel_bottom,
+            "No wild encounters listed here yet.",
+            muted,
+            panel_bg,
+        );
+        return end + 2;
     }
 
     let mut groups_drawn = 0usize;
@@ -3163,6 +3164,58 @@ fn short_label(text: &str, max_chars: usize) -> String {
     shortened
 }
 
+/// Break `text` into lines of at most `max_chars`, at spaces where possible.
+/// A single word longer than a line is cut with `short_label`.
+fn wrap_words(text: &str, max_chars: usize) -> Vec<String> {
+    let max_chars = max_chars.max(1);
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let word = if word.chars().count() > max_chars {
+            short_label(word, max_chars)
+        } else {
+            word.to_string()
+        };
+        let needed = line.chars().count() + usize::from(!line.is_empty()) + word.chars().count();
+        if !line.is_empty() && needed > max_chars {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(&word);
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+/// Draw `text` wrapped to `max_w` pixels, one 12px line at a time, stopping
+/// before `bottom`. Returns the y below the last line drawn.
+fn draw_wrapped(
+    buf: &mut [u32],
+    buf_w: usize,
+    buf_h: usize,
+    x: usize,
+    mut y: usize,
+    max_w: usize,
+    bottom: usize,
+    text: &str,
+    fg: u32,
+    bg: u32,
+) -> usize {
+    let max_chars = (max_w + 1) / (CHAR_W + 1);
+    for line in wrap_words(text, max_chars) {
+        if y + CHAR_H > bottom {
+            break;
+        }
+        draw_text(buf, buf_w, buf_h, x, y, &line, 1, fg, bg);
+        y += 12;
+    }
+    y
+}
+
 pub fn draw_home_screen(buf: &mut [u32], buf_w: usize, buf_h: usize, screen: HomeScreen<'_>) {
     let compact = buf_h < 190 || buf_w < 300;
     let ink = 0xFF_F6_EE_DF;
@@ -3321,37 +3374,62 @@ pub fn draw_home_screen(buf: &mut [u32], buf_w: usize, buf_h: usize, screen: Hom
 }
 
 pub fn draw_pause_screen(buf: &mut [u32], buf_w: usize, buf_h: usize, screen: PauseScreen<'_>) {
-    let panel_w = buf_w.saturating_sub(36).clamp(160, 300);
-    let panel_h = buf_h.saturating_sub(40).clamp(124, 168);
-    let panel_x = (buf_w.saturating_sub(panel_w)) / 2;
-    let panel_y = (buf_h.saturating_sub(panel_h)) / 2;
     let panel_bg = 0xFF_16_12_1C;
     let ink = 0xFF_F7_F1_E8;
     let muted = 0xFF_A4_9B_AE;
     let accent = 0xFF_FF_9F_1C;
     let accent_2 = 0xFF_72_E0_D1;
 
+    // The panel is sized from what it holds. It used to be a fixed box of at
+    // most 300x168, which the save line overran on both sides and the last
+    // line overran at the bottom.
+    const LINES: [(&str, bool); 7] = [
+        ("Resume: [Esc]", true),
+        ("Open ROM: [O]", true),
+        ("Save: [F5]  Load: [F8]", true),
+        ("Speed: [1] [2] [4]", false),
+        ("HUD: [F1]  Team: [F2]", false),
+        ("Fullscreen: [F9]  Theme: [F12]", false),
+        ("Reset: [R]  Dashboard: [F6]", false),
+    ];
+    const LINE_H: usize = 14;
+    const PAD: usize = 16;
+    const HEADER_H: usize = 28 + 18 + 12; // title, ROM name, rule
+
+    let full_title = screen.rom_title.unwrap_or("No ROM");
+    let room = buf_w.saturating_sub(16 + PAD * 2) / (CHAR_W + 1);
+    let short_title;
+    let title = if full_title.chars().count() > room && room > 3 {
+        short_title = format!(
+            "{}...",
+            full_title.chars().take(room - 3).collect::<String>()
+        );
+        short_title.as_str()
+    } else {
+        full_title
+    };
+    let widest = LINES
+        .iter()
+        .map(|(text, _)| text_width(text, 1))
+        .chain([text_width("PAUSED", 2), text_width(title, 1)])
+        .max()
+        .unwrap_or(0);
+    let panel_w = (widest + PAD * 2).min(buf_w.saturating_sub(16)).max(160);
+    let panel_h = (PAD + HEADER_H + LINES.len() * LINE_H + PAD / 2).min(buf_h.saturating_sub(8));
+    let panel_x = (buf_w.saturating_sub(panel_w)) / 2;
+    let panel_y = (buf_h.saturating_sub(panel_h)) / 2;
+
     draw_panel(
         buf, buf_w, buf_h, panel_x, panel_y, panel_w, panel_h, panel_bg, accent_2, accent,
     );
 
     let center_x = panel_x + panel_w / 2;
-    let mut y = panel_y + 16;
+    let mut y = panel_y + PAD;
     draw_text_centered(
         buf, buf_w, buf_h, center_x, y, "PAUSED", 2, accent, panel_bg,
     );
     y += 28;
-    draw_text_centered(
-        buf,
-        buf_w,
-        buf_h,
-        center_x,
-        y,
-        screen.rom_title.unwrap_or("No ROM"),
-        1,
-        ink,
-        panel_bg,
-    );
+    draw_text_centered(buf, buf_w, buf_h, center_x, y, title, 1, ink, panel_bg);
     y += 18;
 
     fill_rect(
@@ -3366,80 +3444,11 @@ pub fn draw_pause_screen(buf: &mut [u32], buf_w: usize, buf_h: usize, screen: Pa
     );
     y += 12;
 
-    draw_text_centered(
-        buf,
-        buf_w,
-        buf_h,
-        center_x,
-        y,
-        "Resume: [Esc]",
-        1,
-        ink,
-        panel_bg,
-    );
-    y += 14;
-    draw_text_centered(
-        buf,
-        buf_w,
-        buf_h,
-        center_x,
-        y,
-        "Open ROM: [O]",
-        1,
-        ink,
-        panel_bg,
-    );
-    y += 14;
-    let save_line = "States: F5 Save Menu   F8 Load Menu";
-    draw_text_centered(buf, buf_w, buf_h, center_x, y, save_line, 1, ink, panel_bg);
-    y += 14;
-    draw_text_centered(
-        buf,
-        buf_w,
-        buf_h,
-        center_x,
-        y,
-        "Speed: [1] [2] [4]",
-        1,
-        muted,
-        panel_bg,
-    );
-    y += 14;
-    draw_text_centered(
-        buf,
-        buf_w,
-        buf_h,
-        center_x,
-        y,
-        "HUD: [F1]  Team: [F2]",
-        1,
-        muted,
-        panel_bg,
-    );
-    y += 14;
-    draw_text_centered(
-        buf,
-        buf_w,
-        buf_h,
-        center_x,
-        y,
-        "Fullscreen: [F9]  Theme: [F12]",
-        1,
-        muted,
-        panel_bg,
-    );
-    y += 14;
-    draw_text_centered(
-        buf,
-        buf_w,
-        buf_h,
-        center_x,
-        y,
-        "Reset: [R]  Dashboard: [F6]",
-        1,
-        muted,
-        panel_bg,
-    );
+    for (text, primary) in LINES {
+        let colour = if primary { ink } else { muted };
+        draw_text_centered(buf, buf_w, buf_h, center_x, y, text, 1, colour, panel_bg);
+        y += LINE_H;
+    }
 }
 
 pub fn draw_toast(buf: &mut [u32], buf_w: usize, buf_h: usize, toast: Toast<'_>) {
@@ -3669,4 +3678,27 @@ pub fn draw_theme_menu(buf: &mut [u32], buf_w: usize, buf_h: usize, menu: ThemeM
         muted,
         panel_bg,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrap_words;
+
+    #[test]
+    fn wrap_words_breaks_at_spaces_within_the_width() {
+        let lines = wrap_words("No wild encounters listed here yet.", 20);
+        assert_eq!(lines, ["No wild encounters", "listed here yet."]);
+        assert!(lines.iter().all(|line| line.chars().count() <= 20));
+    }
+
+    #[test]
+    fn wrap_words_shortens_a_word_longer_than_a_line() {
+        assert_eq!(wrap_words("Supercalifragilistic ok", 8), ["Super...", "ok"]);
+    }
+
+    #[test]
+    fn wrap_words_keeps_short_text_on_one_line() {
+        assert_eq!(wrap_words("Try a route.", 40), ["Try a route."]);
+        assert!(wrap_words("", 10).is_empty());
+    }
 }
