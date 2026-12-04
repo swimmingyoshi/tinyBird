@@ -241,6 +241,8 @@ struct App {
     save_state_slot: u8,
     loaded_save_state_slot: Option<Box<Gba>>,
     save_state_menu: Option<SaveStateMenuState>,
+    /// Row selected in the pause menu; reset to Resume each time it opens.
+    pause_selected: usize,
     theme_menu_selected: Option<u8>,
     fullscreen: bool,
     hovered_file: Option<PathBuf>,
@@ -355,6 +357,7 @@ impl App {
             save_state_slot: 1,
             loaded_save_state_slot: None,
             save_state_menu: None,
+            pause_selected: 0,
             theme_menu_selected: None,
             fullscreen: video.fullscreen,
             hovered_file: None,
@@ -1325,6 +1328,8 @@ impl App {
         let pause_screen = if self.gba.state == GbaState::Paused {
             Some(overlay::PauseScreen {
                 rom_title: self.rom_title.as_deref(),
+                selected: self.pause_selected,
+                hovered: self.pause_item_at_pointer(),
             })
         } else {
             None
@@ -1877,6 +1882,9 @@ impl App {
                 self.run_command(command);
                 return;
             }
+            if self.pause_menu_open() && self.handle_pause_menu_key(logical_key) {
+                return;
+            }
         }
         // Only *presses* are withheld while the shell owns input. A release
         // must always reach the emulator, otherwise opening a menu with a
@@ -1906,25 +1914,11 @@ impl App {
                     self.set_speed_multiplier(4);
                 }
                 Key::Named(NamedKey::Escape) => {
-                    if self.addon_panel_expanded {
-                        self.addon_panel_expanded = false;
-                        self.request_redraw();
-                        self.set_status("Dashboard docked", overlay::ToastTone::Info);
-                    } else if self.show_addon_panel {
-                        self.hide_addon_ui();
-                    } else if self.gba.state == GbaState::Running {
-                        self.gba.pause();
-                        self.clear_audio_output();
-                        self.reset_timing_state();
-                        self.refresh_window_title();
-                        self.set_status("Paused", overlay::ToastTone::Info);
-                    } else if self.gba.state == GbaState::Paused {
-                        self.gba.start();
-                        self.clear_audio_output();
-                        self.reset_timing_state();
-                        self.refresh_window_title();
-                        self.set_status("Resumed", overlay::ToastTone::Info);
-                    }
+                    // Esc pauses, whatever the dashboard is doing. It used to
+                    // dock the dashboard, then hide it, and only then pause,
+                    // so pausing from the dashboard took three presses; the
+                    // dashboard has F6 and F3 for that.
+                    self.toggle_pause();
                 }
                 Key::Named(NamedKey::F5) => {
                     self.open_save_state_menu(overlay::SaveStateMenuMode::Save);
