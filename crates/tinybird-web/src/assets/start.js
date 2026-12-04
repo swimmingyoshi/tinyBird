@@ -34,11 +34,11 @@ async function report() {
     $("setup-wasm").textContent = "built and current";
   }
 
-  // A missing BIOS is the difference between a correct picture and a corrupt
-  // one in games that decompress graphics through BIOS calls.
-  $("setup-bios").textContent = health.bios_ready ? "present" : "missing";
+  // As in most GBA emulators, the original BIOS is needed; without it the
+  // core falls back to stand-ins, and the symptoms look like rendering bugs.
+  $("setup-bios").textContent = health.bios_ready ? "present" : "missing (needed)";
   if (!health.bios_ready) {
-    fixes.push("Put a GBA BIOS dump at gba_bios.bin for full accuracy.");
+    fixes.push("Put the original GBA BIOS, dumped from your own console, at gba_bios.bin. Like most GBA emulators, tinyBird needs it for games to run correctly; without it, expect graphical glitches.");
   }
 
   if (!health.roms_served) {

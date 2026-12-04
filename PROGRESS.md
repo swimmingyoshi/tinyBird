@@ -74,9 +74,10 @@ rustup target add wasm32-unknown-unknown
 cargo build -p tinybird-wasm --target wasm32-unknown-unknown --release
 ```
 
-A BIOS dump at `gba_bios.bin` is optional for most games and required for
-FireRed, which decompresses its graphics through BIOS calls the HLE stand-ins
-do not cover well enough.
+The original BIOS at `gba_bios.bin` is required for accurate emulation, as in
+most GBA emulators. Without one the core falls back to HLE stand-ins for the
+common BIOS calls; they boot FireRed, Emerald and the other test games, but
+they are a fallback, not a replacement, and every user-facing message says so.
 
 Neither ROMs nor the BIOS are in this repository, and `.gitignore` is set up to
 keep it that way.

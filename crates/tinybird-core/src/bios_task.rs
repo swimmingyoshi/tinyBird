@@ -1,6 +1,7 @@
 //! Interruptible bulk BIOS helpers. Each step performs bounded bus work so
 //! timers, video and the serial cable can advance between pieces of a SWI.
 
+use crate::bios::{CPU_SET_32BIT, CPU_SET_FILL};
 use crate::{Bus, Cpu, CpuMode};
 use serde::{Deserialize, Serialize};
 
@@ -53,12 +54,12 @@ impl BiosTask {
                     count
                 },
                 Work::Copy {
-                    width: if comment == 0x0c || control & (1 << 24) != 0 {
+                    width: if comment == 0x0c || control & CPU_SET_32BIT != 0 {
                         4
                     } else {
                         2
                     },
-                    fill: control & (1 << 26) != 0,
+                    fill: control & CPU_SET_FILL != 0,
                     value: None,
                 },
             )
@@ -226,7 +227,7 @@ mod tests {
                 cpu.registers.set_reg(0, 0x0200_0000);
                 cpu.registers.set_reg(1, 0x0200_1000);
                 cpu.registers
-                    .set_reg(2, 13 | (1 << 24) | if fill { 1 << 26 } else { 0 });
+                    .set_reg(2, 13 | CPU_SET_32BIT | if fill { CPU_SET_FILL } else { 0 });
                 let mut expected = SimpleBus::new(None);
                 let data = if matches!(comment, 0x14 | 0x15) {
                     &rl[..]

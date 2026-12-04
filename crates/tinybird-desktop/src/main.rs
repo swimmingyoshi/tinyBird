@@ -2284,6 +2284,12 @@ fn main() {
     } else {
         None
     };
+    if bios.is_none() {
+        eprintln!("No GBA BIOS loaded. Like most GBA emulators, tinyBird needs the original");
+        eprintln!("BIOS, dumped from your own console, for games to run as on hardware.");
+        eprintln!("Put it at ./gba_bios.bin or pass --bios <path>. Built-in stand-ins are");
+        eprintln!("in use for now; expect graphical glitches and some games not working.");
+    }
 
     let rom = if let Some(path) = rom_path.as_ref() {
         match fs::read(path) {

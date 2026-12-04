@@ -567,6 +567,19 @@ impl Gba {
         let cpu_cycles = if resuming || hle_swi.is_some_and(BiosTask::supports) {
             self.bus.begin_instruction_timing();
             if !resuming {
+                // These calls never reach `Bios::handle_swi`, so they are
+                // logged here or `TINYBIRD_SWI_DEBUG` would not show them.
+                if dbg.swi_debug {
+                    let regs = &self.cpu.registers;
+                    eprintln!(
+                        "[SWI] cy={} {:02x} r0={:08x} r1={:08x} r2={:08x} (bios task)",
+                        self.total_cycles,
+                        hle_swi.unwrap_or_default(),
+                        regs.get_reg(0),
+                        regs.get_reg(1),
+                        regs.get_reg(2),
+                    );
+                }
                 // Fetch once, as for an ordinary SWI; subsequent pieces are
                 // BIOS work, not repeated executions of the calling opcode.
                 self.cpu.pipeline.fetch(&self.bus);
@@ -2197,7 +2210,9 @@ mod tests {
         gba.bus.write_u32(0x0200_0000, 0x1234_ABCD);
         gba.cpu.registers.set_reg(0, 0x0200_0000);
         gba.cpu.registers.set_reg(1, 0x0201_0000);
-        gba.cpu.registers.set_reg(2, (1 << 26) | 4096);
+        gba.cpu
+            .registers
+            .set_reg(2, crate::bios::CPU_SET_FILL | 4096);
         // Handler acknowledges SERIAL and counts invocations in IWRAM.
         let handler = [
             0xE59F0018, 0xE3A01080, 0xE1C010B0, 0xE59F0010, 0xE5901000, 0xE2811001, 0xE5801000,

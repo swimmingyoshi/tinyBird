@@ -19,6 +19,14 @@ use crate::debug::config as debug_config;
 /// manipulating CPU registers and bus memory.
 pub struct Bios;
 
+/// CpuSet and CpuFastSet control bits, as GBATEK and the games' own headers
+/// define them (`CPU_SET_SRC_FIXED`, `CPU_SET_32BIT`). These were once read
+/// the other way round, which turned FireRed's per-frame OAM copy into a fill
+/// and its window clears into copies of whatever followed the fill value.
+pub(crate) const CPU_SET_FILL: u32 = 1 << 24;
+/// CpuSet only: transfer words rather than halfwords. CpuFastSet is always 32-bit.
+pub(crate) const CPU_SET_32BIT: u32 = 1 << 26;
+
 impl Bios {
     /// Some BIOS calls are pure data-manipulation helpers and are safer to
     /// satisfy via HLE even when a real BIOS is present.
@@ -277,16 +285,16 @@ impl Bios {
     /// - R1 = destination address
     /// - R2 = length and mode:
     ///   - Bits 0-20: transfer count (number of halfwords or words)
-    ///   - Bit 24: size (0 = 16-bit, 1 = 32-bit)
-    ///   - Bit 26: mode (0 = copy, 1 = fill)
+    ///   - Bit 24: mode (0 = copy, 1 = fill from a fixed source)
+    ///   - Bit 26: size (0 = 16-bit, 1 = 32-bit)
     fn cpu_set<B: Bus>(regs: &mut Registers, bus: &mut B) {
         let src = regs.get_reg(R0);
         let dst = regs.get_reg(R1);
         let control = regs.get_reg(R2);
 
         let count = control & 0x001F_FFFF;
-        let is_32bit = control & (1 << 24) != 0;
-        let is_fill = control & (1 << 26) != 0;
+        let is_fill = control & CPU_SET_FILL != 0;
+        let is_32bit = control & CPU_SET_32BIT != 0;
 
         if is_32bit {
             if is_fill {
@@ -322,7 +330,7 @@ impl Bios {
     /// - R1 = destination address
     /// - R2 = length and mode:
     ///   - Bits 0-20: word count (rounded up to multiple of 8)
-    ///   - Bit 26: mode (0 = copy, 1 = fill)
+    ///   - Bit 24: mode (0 = copy, 1 = fill from a fixed source)
     fn cpu_fast_set<B: Bus>(regs: &mut Registers, bus: &mut B) {
         let src = regs.get_reg(R0);
         let dst = regs.get_reg(R1);
@@ -331,7 +339,7 @@ impl Bios {
         let count = control & 0x001F_FFFF;
         // Round up to multiple of 8
         let count = (count + 7) & !7;
-        let is_fill = control & (1 << 26) != 0;
+        let is_fill = control & CPU_SET_FILL != 0;
 
         if is_fill {
             let fill_value = bus.read_u32(src);
@@ -631,7 +639,7 @@ mod tests {
         regs.set_reg(R0, src);
         regs.set_reg(R1, dst);
         // Count=2, 32-bit mode, copy mode
-        regs.set_reg(R2, 2 | (1 << 24));
+        regs.set_reg(R2, 2 | CPU_SET_32BIT);
 
         Bios::handle_swi(0x0B, &mut regs, &mut bus);
 
@@ -650,12 +658,73 @@ mod tests {
         regs.set_reg(R0, src);
         regs.set_reg(R1, dst);
         // Count=4, 32-bit, fill mode
-        regs.set_reg(R2, 4 | (1 << 24) | (1 << 26));
+        regs.set_reg(R2, 4 | CPU_SET_FILL | CPU_SET_32BIT);
 
         Bios::handle_swi(0x0B, &mut regs, &mut bus);
 
         for i in 0..4 {
             assert_eq!(bus.read_u32(dst + i * 4), 0x42424242);
+        }
+    }
+
+    #[test]
+    fn test_cpu_set_fill_16bit_uses_bit_24() {
+        // FireRed clears buffers with `CpuFill16`: 0x0100_0034, bit 24 alone.
+        // Read with the bits swapped, it became a 32-bit copy of 0x34 words.
+        let (mut regs, mut bus) = setup();
+        let src = 0x0200_0000;
+        let dst = 0x0200_1000;
+        bus.write_u16(src, 0x1111);
+        bus.write_u16(src + 2, 0x2222);
+
+        regs.set_reg(R0, src);
+        regs.set_reg(R1, dst);
+        regs.set_reg(R2, 0x34 | CPU_SET_FILL);
+        Bios::handle_swi(0x0B, &mut regs, &mut bus);
+
+        for i in 0..0x34 {
+            assert_eq!(bus.read_u16(dst + i * 2), 0x1111, "halfword {i}");
+        }
+        assert_eq!(bus.read_u16(dst + 0x34 * 2), 0, "wrote past the count");
+    }
+
+    #[test]
+    fn test_cpu_set_copy_32bit_uses_bit_26() {
+        // FireRed's per-frame OAM upload, `CpuCopy32(.., 0x400)`: 0x0400_0100.
+        let (mut regs, mut bus) = setup();
+        let src = 0x0200_0000;
+        let dst = 0x0200_1000;
+        for i in 0..0x100 {
+            bus.write_u32(src + i * 4, 0xA000_0000 | i);
+        }
+
+        regs.set_reg(R0, src);
+        regs.set_reg(R1, dst);
+        regs.set_reg(R2, 0x100 | CPU_SET_32BIT);
+        Bios::handle_swi(0x0B, &mut regs, &mut bus);
+
+        for i in 0..0x100 {
+            assert_eq!(bus.read_u32(dst + i * 4), 0xA000_0000 | i, "word {i}");
+        }
+    }
+
+    #[test]
+    fn test_cpu_fast_set_ignores_bit_26() {
+        // CpuFastSet has no size bit; bit 26 alone is still a copy.
+        let (mut regs, mut bus) = setup();
+        let src = 0x0200_0000;
+        let dst = 0x0200_1000;
+        for i in 0..8 {
+            bus.write_u32(src + i * 4, i + 1);
+        }
+
+        regs.set_reg(R0, src);
+        regs.set_reg(R1, dst);
+        regs.set_reg(R2, 8 | CPU_SET_32BIT);
+        Bios::handle_swi(0x0C, &mut regs, &mut bus);
+
+        for i in 0..8 {
+            assert_eq!(bus.read_u32(dst + i * 4), i + 1, "word {i}");
         }
     }
 
@@ -713,7 +782,7 @@ mod tests {
         regs.set_reg(R0, src);
         regs.set_reg(R1, dst);
         // Count=3 (rounds to 8), fill mode
-        regs.set_reg(R2, 3 | (1 << 26));
+        regs.set_reg(R2, 3 | CPU_SET_FILL);
 
         Bios::handle_swi(0x0C, &mut regs, &mut bus);
 
