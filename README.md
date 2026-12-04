@@ -199,7 +199,7 @@ The browser check above also visits the start and add-on pages at widths from
 
 ### Function Keys
 
-- `F1`: toggle emulator HUD
+- `F1`: toggle the emulator HUD, and the developer readouts in addon panels (memory addresses, map ids). Off by default.
 - `F2`: show the team panel
 - `F3`: hide addon UI
 - `F4`: show the encounters panel

@@ -42,7 +42,9 @@ pub struct VideoSettings {
     pub integer_scaling: bool,
     /// Apply the LCD gamma/color-correction lookup.
     pub color_correction: bool,
-    /// Draw the FPS/speed HUD.
+    /// Draw the FPS/speed HUD, and the developer readouts in addon panels
+    /// (memory addresses, map ids). Off by default: the status bar already
+    /// carries FPS, speed and volume, and the HUD box covers the game.
     pub show_hud: bool,
     /// Start in borderless fullscreen.
     pub fullscreen: bool,
@@ -54,7 +56,7 @@ impl Default for VideoSettings {
             window_scale: 3,
             integer_scaling: true,
             color_correction: false,
-            show_hud: true,
+            show_hud: false,
             fullscreen: false,
         }
     }
@@ -134,7 +136,9 @@ impl Default for DashboardSettings {
         Self {
             theme: 0,
             layout: 0,
-            game_size: 1,
+            // Game Focus: the dashboard is a companion to the game, so the
+            // game gets the room first.
+            game_size: 2,
             side_panel_size: 1,
             start_expanded: false,
             export_snapshot: true,

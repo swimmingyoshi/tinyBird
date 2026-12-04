@@ -67,11 +67,45 @@ impl ChromeLayout {
     }
 }
 
+/// Inner window size, in physical pixels, that shows the 240x160 game at a
+/// whole multiple with `reserved_h` pixels of menu and status bar around it.
+///
+/// `scale` is the user's choice (Video > Window Scale); it is multiplied by
+/// the display's scale factor and rounded, so the game stays crisp on a scaled
+/// display. The window used to be exactly `240*scale x 160*scale`, so once the
+/// bars took their 40 pixels the chosen scale no longer fitted and the game
+/// dropped a whole step, at 3x to 2x inside a black border.
+pub(crate) fn window_size_for_scale(
+    scale: u32,
+    scale_factor: f64,
+    reserved_h: u32,
+) -> winit::dpi::PhysicalSize<u32> {
+    let pixel = (f64::from(scale.max(1)) * scale_factor).round().max(1.0) as u32;
+    winit::dpi::PhysicalSize::new(
+        crate::SCREEN_WIDTH * pixel,
+        crate::SCREEN_HEIGHT * pixel + reserved_h,
+    )
+}
+
 impl App {
     // ---------------------------------------------------------------- chrome
 
     pub(crate) fn chrome_mode(&self) -> ChromeMode {
         self.settings.get().ui.chrome
+    }
+
+    /// Pixels the bars take out of the window when they reserve space. Auto
+    /// and Off chrome only appear over the game, so they reserve nothing.
+    pub(crate) fn reserved_chrome_height(&self) -> u32 {
+        if self.chrome_mode() != ChromeMode::Always {
+            return 0;
+        }
+        let status = if self.settings.get().ui.show_status_bar {
+            STATUS_BAR_HEIGHT
+        } else {
+            0
+        };
+        (MENU_BAR_HEIGHT + status) as u32
     }
 
     /// Whether the chrome should be drawn this frame.
@@ -703,10 +737,8 @@ impl App {
             return;
         }
         if let Some(window) = &self.window {
-            let size = winit::dpi::LogicalSize::new(
-                crate::SCREEN_WIDTH * scale,
-                crate::SCREEN_HEIGHT * scale,
-            );
+            let size =
+                window_size_for_scale(scale, window.scale_factor(), self.reserved_chrome_height());
             let _ = window.request_inner_size(size);
         }
         self.set_status(format!("Window scale {scale}x"), overlay::ToastTone::Info);
@@ -1039,6 +1071,27 @@ mod tests {
     use super::*;
 
     const WINDOW: Rect = Rect::new(0, 0, 960, 640);
+
+    #[test]
+    fn a_window_scale_leaves_room_for_the_game_at_that_scale() {
+        let reserved = (MENU_BAR_HEIGHT + STATUS_BAR_HEIGHT) as u32;
+        let size = window_size_for_scale(3, 1.0, reserved);
+        assert_eq!((size.width, size.height), (720, 480 + reserved));
+        // The content left over after the bars holds exactly 3x.
+        let layout = ChromeLayout::compute(
+            Rect::new(0, 0, size.width as i32, size.height as i32),
+            true,
+            true,
+        );
+        assert_eq!((layout.content.w, layout.content.h), (720, 480));
+    }
+
+    #[test]
+    fn a_scaled_display_rounds_to_a_whole_pixel_multiple() {
+        assert_eq!(window_size_for_scale(3, 1.25, 0).width, 240 * 4);
+        assert_eq!(window_size_for_scale(2, 1.5, 0).width, 240 * 3);
+        assert_eq!(window_size_for_scale(0, 1.0, 0).width, 240);
+    }
 
     #[test]
     fn chrome_reserves_space_at_the_top_and_bottom() {

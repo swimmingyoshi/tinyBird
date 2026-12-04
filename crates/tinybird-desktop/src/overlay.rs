@@ -2,6 +2,8 @@
 //!
 //! Draws directly into the ARGB u32 pixel buffer produced by softbuffer.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use tinybird_addons::schema::{AddonSection, AddonSectionContent};
 
 use crate::pokemon_assets::{PokemonSpriteStore, SpriteBitmap};
@@ -149,6 +151,49 @@ pub fn dashboard_theme_label(theme: u8) -> &'static str {
     }
 }
 
+/// Whether addon panels show developer readouts: memory addresses, slot
+/// counts, map ids. Set once per frame from the HUD toggle (F1), which is the
+/// one switch for "show me the numbers". A process-wide flag rather than a
+/// parameter because it would otherwise thread through every panel function
+/// for a single line each; drawing is single-threaded.
+static DEVELOPER_READOUTS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_developer_readouts(show: bool) {
+    DEVELOPER_READOUTS.store(show, Ordering::Relaxed);
+}
+
+fn developer_readouts() -> bool {
+    DEVELOPER_READOUTS.load(Ordering::Relaxed)
+}
+
+/// Gap between the docked panel and the window edge, and the game beside it.
+pub const DOCKED_PANEL_MARGIN: usize = 8;
+
+/// Width of the docked (not expanded) addon panel on the right.
+pub fn docked_panel_width(buf_w: usize, view_mode: AddonViewMode, side_panel_size: u8) -> usize {
+    let reserved = side_panel_reserved_width(buf_w, side_panel_size);
+    if view_mode == AddonViewMode::Encounters {
+        reserved.clamp(260, 420).min(buf_w.saturating_sub(16))
+    } else {
+        reserved.clamp(240, 380).min(buf_w.saturating_sub(20))
+    }
+}
+
+/// Width left for the game beside the docked panel, or all of `buf_w` when
+/// the window is too narrow to fit the panel and a 1x game side by side; the
+/// panel then lies over the game as it always did.
+pub fn width_beside_docked_panel(
+    buf_w: usize,
+    view_mode: AddonViewMode,
+    side_panel_size: u8,
+) -> usize {
+    let taken = docked_panel_width(buf_w, view_mode, side_panel_size) + DOCKED_PANEL_MARGIN * 2;
+    match buf_w.checked_sub(taken) {
+        Some(left) if left >= crate::SCREEN_WIDTH as usize => left,
+        _ => buf_w,
+    }
+}
+
 fn side_panel_reserved_width(buf_w: usize, size: u8) -> usize {
     match size % SIDE_PANEL_SIZE_COUNT {
         0 => {
@@ -175,6 +220,13 @@ fn side_panel_reserved_width(buf_w: usize, size: u8) -> usize {
             }
         }
     }
+}
+
+/// Room for the game in the Classic dashboard: the window less the right-hand
+/// column, once. It used to reserve that column's width on both sides to keep
+/// the game centred in the window, which in a 720px window left it 136px wide.
+fn classic_game_width(buf_w: usize, side_w: usize) -> usize {
+    buf_w.saturating_sub(side_w + 32 + 32)
 }
 
 pub fn game_preview_dimensions(
@@ -212,7 +264,7 @@ pub fn game_preview_dimensions(
     let max_w_by_side_panel = if layout == 3 {
         buf_w.saturating_sub(40)
     } else if layout == 0 {
-        buf_w.saturating_sub((right_min + 32) * 2)
+        classic_game_width(buf_w, right_min)
     } else {
         buf_w.saturating_sub(right_min * side_columns + 80)
     };
@@ -226,7 +278,7 @@ pub fn game_preview_dimensions(
     let remaining_for_game = if layout == 3 {
         buf_w.saturating_sub(40)
     } else if layout == 0 {
-        buf_w.saturating_sub((right_min + 32) * 2)
+        classic_game_width(buf_w, right_min)
     } else {
         buf_w.saturating_sub(right_min * side_columns + 80)
     };
@@ -266,10 +318,10 @@ pub fn game_preview_frame_rect(
         }
         3 => buf_w.saturating_sub(outer_w) / 2,
         _ => {
+            // Centred in the space left of the right-hand column.
             let side_w = side_panel_reserved_width(buf_w, side_panel_size);
-            let centered = buf_w.saturating_sub(outer_w) / 2;
-            let max_x = buf_w.saturating_sub(side_w + 28 + outer_w);
-            centered.min(max_x)
+            let right = buf_w.saturating_sub(side_w + 32);
+            16 + right.saturating_sub(16 + outer_w) / 2
         }
     }
     .min(buf_w.saturating_sub(outer_w + 4));
@@ -960,14 +1012,8 @@ pub fn draw_addon_panel(
 
     let panel_w = if expanded {
         buf_w.saturating_sub(24).max(360).min(buf_w)
-    } else if view_mode == AddonViewMode::Encounters {
-        side_panel_reserved_width(buf_w, side_panel_size)
-            .clamp(260, 420)
-            .min(buf_w.saturating_sub(16))
     } else {
-        side_panel_reserved_width(buf_w, side_panel_size)
-            .clamp(240, 380)
-            .min(buf_w.saturating_sub(20))
+        docked_panel_width(buf_w, view_mode, side_panel_size)
     };
     let panel_h = if expanded {
         buf_h.saturating_sub(24).max(260).min(buf_h)
@@ -979,7 +1025,7 @@ pub fn draw_addon_panel(
     let panel_x = if expanded {
         (buf_w.saturating_sub(panel_w)) / 2
     } else {
-        buf_w.saturating_sub(panel_w + 8)
+        buf_w.saturating_sub(panel_w + DOCKED_PANEL_MARGIN)
     };
     let panel_y = if expanded {
         (buf_h.saturating_sub(panel_h)) / 2
@@ -1059,7 +1105,10 @@ pub fn draw_addon_panel(
         has_rich_renderer && expanded && panel_w >= preview_w + 460 && panel_h >= 300;
 
     let (content_x, content_w) = if expanded && !has_rich_renderer {
-        let card_w = panel_w.saturating_sub(32).clamp(180, GENERIC_CONTENT_MAX_W);
+        // As wide as the right-hand column the game is laid out beside.
+        let card_w = side_panel_reserved_width(buf_w, side_panel_size)
+            .clamp(180, GENERIC_CONTENT_MAX_W)
+            .min(panel_w.saturating_sub(32));
         (panel_x + panel_w.saturating_sub(card_w + 16), card_w)
     } else {
         let start = if side_by_side_preview {
@@ -1750,23 +1799,28 @@ fn draw_firered_party_panel(
     let ink = 0xFF_F7_F3_EC;
     let muted = 0xFF_96_A0_B4;
 
-    let summary = format!(
-        "{} live slots  base ${:08X}",
-        snapshot.party.len(),
-        snapshot.party_base_address
-    );
-    let fits = (panel_w + 1) / (CHAR_W + 1);
-    draw_text(
-        buf,
-        buf_w,
-        buf_h,
-        panel_x,
-        panel_y,
-        &short_label(&summary, fits),
-        1,
-        muted,
-        panel_bg,
-    );
+    let body_y = if developer_readouts() {
+        let summary = format!(
+            "{} live slots  base ${:08X}",
+            snapshot.party.len(),
+            snapshot.party_base_address
+        );
+        let fits = (panel_w + 1) / (CHAR_W + 1);
+        draw_text(
+            buf,
+            buf_w,
+            buf_h,
+            panel_x,
+            panel_y,
+            &short_label(&summary, fits),
+            1,
+            muted,
+            panel_bg,
+        );
+        panel_y + 22
+    } else {
+        panel_y
+    };
 
     if snapshot.party.is_empty() {
         draw_wrapped(
@@ -1774,7 +1828,7 @@ fn draw_firered_party_panel(
             buf_w,
             buf_h,
             panel_x,
-            panel_y + 22,
+            body_y,
             panel_w,
             panel_bottom,
             "Your party is currently empty.",
@@ -2680,9 +2734,11 @@ fn draw_firered_area_panel(
         panel_bg,
     );
 
-    let map_id = format!("{}:{}", area.map_group, area.map_num);
-    let map_x = panel_x + panel_w.saturating_sub(text_width(&map_id, 1));
-    draw_text(buf, buf_w, buf_h, map_x, y, &map_id, 1, muted, panel_bg);
+    if developer_readouts() {
+        let map_id = format!("{}:{}", area.map_group, area.map_num);
+        let map_x = panel_x + panel_w.saturating_sub(text_width(&map_id, 1));
+        draw_text(buf, buf_w, buf_h, map_x, y, &map_id, 1, muted, panel_bg);
+    }
     y += 14;
 
     if area.encounter_groups.is_empty() {
