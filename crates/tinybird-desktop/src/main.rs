@@ -1309,6 +1309,7 @@ impl App {
             dashboard_theme: self.dashboard_theme,
             wallpaper: self.dashboard_wallpaper.as_ref(),
         });
+        overlay::set_developer_readouts(self.show_overlay);
         let overlay_params = if self.show_overlay && self.gba.state == GbaState::Running {
             Some((
                 self.current_fps,
@@ -1437,9 +1438,28 @@ impl App {
                 Some(framebuffer) => {
                     let color_lookup = rgb555_lookup(color_correction);
                     let pixels = framebuffer.as_slice();
+                    // A docked panel sits beside the game, not over it.
+                    let game_w = match &addon_panel {
+                        Some(panel) if !panel.expanded => overlay::width_beside_docked_panel(
+                            win_w,
+                            panel.view_mode,
+                            panel.side_panel_size,
+                        ),
+                        _ => win_w,
+                    };
+                    // Beside the panel, a whole-pixel scale can be a full step
+                    // smaller than the window's (3x in 720px drops to 1x in the
+                    // 444px left over). The panel is a companion view, so the
+                    // game fills its space instead of shrinking to a thumbnail.
+                    let whole_steps = |w: usize| {
+                        (w / SCREEN_WIDTH as usize).min(content_h / SCREEN_HEIGHT as usize)
+                    };
+                    let integer_scaling =
+                        integer_scaling && whole_steps(game_w) >= whole_steps(win_w);
                     Self::blit_game(
                         view,
                         win_w,
+                        game_w,
                         content_h,
                         pixels,
                         color_lookup,
@@ -1504,6 +1524,7 @@ impl App {
     fn blit_game(
         buf: &mut [u32],
         buf_w: usize,
+        area_w: usize,
         buf_h: usize,
         pixels: &[Pixel],
         color_lookup: &[u32; RGB555_COLOR_COUNT],
@@ -1511,8 +1532,10 @@ impl App {
     ) {
         let src_w = SCREEN_WIDTH as usize;
         let src_h = SCREEN_HEIGHT as usize;
+        // The game is fitted into the leftmost `area_w` columns; the rest of
+        // the row belongs to whatever is beside it.
         let (offset_x, offset_y, draw_w, draw_h) =
-            Self::game_dest_rect(buf_w, buf_h, integer_scaling);
+            Self::game_dest_rect(area_w.min(buf_w), buf_h, integer_scaling);
         if draw_w == 0 || draw_h == 0 {
             return;
         }
@@ -2044,7 +2067,13 @@ impl ApplicationHandler for App {
         }
 
         let scale = self.settings.get().video.window_scale.max(1);
-        let window_size = LogicalSize::new(SCREEN_WIDTH * scale, SCREEN_HEIGHT * scale);
+        // The window is not up yet, so size it for the primary display; a
+        // window that opens elsewhere still gets a whole-pixel game.
+        let scale_factor = event_loop
+            .primary_monitor()
+            .map_or(1.0, |monitor| monitor.scale_factor());
+        let window_size =
+            shell::window_size_for_scale(scale, scale_factor, self.reserved_chrome_height());
         let attrs = Window::default_attributes()
             .with_title("tinyBird - GBA Emulator")
             .with_inner_size(window_size)
