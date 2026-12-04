@@ -372,6 +372,7 @@ same live game data as the desktop app.
 
 - `docs/ARCHITECTURE.md` — current state, target module shape, and phase status
 - `docs/UI_UX_PLAN.md` — the classic-shell design spec and progress log
+- `docs/DESIGN.md` — the colours and type both apps share, from `docs/design-tokens.json`
 - `docs/ADDON_DEVELOPMENT.md` — how to find game addresses and write an addon
 - `docs/WEB.md` — the WebAssembly build, the browser player and the local server
 - `ADDONS.md` — the addon contract and shipped addons

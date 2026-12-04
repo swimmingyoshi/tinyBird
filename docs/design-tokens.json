@@ -1,0 +1,16 @@
+{
+  "$comment": "The tinyBird palette, shared by the desktop app and the browser pages. docs/DESIGN.md says what each colour is for. Tests in tinybird-desktop (ui/theme.rs) and tinybird-web (tests/design_tokens.rs) fail if either app drifts from these values, so change a colour here and in both apps together.",
+  "color": {
+    "ground": "#06090f",
+    "surface": "#121726",
+    "rule": "#24304a",
+    "amber": "#ff9f1c",
+    "teal": "#2ec4b6",
+    "ink": "#f7f3ec",
+    "dim": "#96a0b4",
+    "on-accent": "#10141f",
+    "success": "#3ddc97",
+    "warning": "#ffc24d",
+    "danger": "#e55a5a"
+  }
+}

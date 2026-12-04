@@ -1,15 +1,21 @@
 /* Shared console components and the /play Playroom layout. */
 
 :root {
-  /* Palette ------------------------------------------------------------ */
+  /* Palette ------------------------------------------------------------
+     The values come from docs/design-tokens.json, which the desktop app
+     reads too; docs/DESIGN.md says what each colour is for, and
+     tests/design_tokens.rs fails if this block drifts from it. */
   --void: #06090f; /* page ground, darker than the panels so the screen glows */
-  --shell: #101724; /* panel fill */
+  --shell: #121726; /* panel fill */
   --shell-hi: #17203100; /* transparent stop for shell gradients */
   --rule: #24304a; /* hairlines and borders */
-  --amber: #ff9f1c; /* identity: headings, the active cartridge, focus */
+  --amber: #ff9f1c; /* identity, selection and the primary action */
   --teal: #2ec4b6; /* live data: values read out of the running game */
   --ink: #f7f3ec;
-  --dim: #7c8aa3;
+  --dim: #96a0b4;
+  --on-accent: #10141f; /* text on an amber fill */
+  --good: #3ddc97;
+  --warn: #ffc24d;
   --bad: #e55a5a;
 
   /* The playroom wears a slightly lighter, cooler set of the same roles. They
@@ -18,9 +24,11 @@
      mean /play still looks right with scripting off. */
   --play-shell: #111923;
   --play-rule: #26313e;
-  --play-ink: #edf2f8;
-  --play-dim: #9ba9bc;
-  --play-accent: #b9eed4;
+  --play-ink: #f7f3ec;
+  --play-dim: #96a0b4;
+  /* One accent everywhere: the playroom's follows the theme's amber rather
+     than carrying a colour of its own. */
+  --play-accent: var(--amber);
   --play-sunk: #0b131d;
   --play-raise: #1c2935;
   --play-line: #35414e;

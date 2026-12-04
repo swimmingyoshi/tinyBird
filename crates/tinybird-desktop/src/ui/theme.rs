@@ -9,6 +9,35 @@
 //! byte and `App::normalize_softbuffer_pixels` masks it off before present, so
 //! we keep it zero throughout rather than carrying a fake alpha.
 
+/// The shared tinyBird colours, from `docs/design-tokens.json`.
+///
+/// These are the colours the web pages wear too; `docs/DESIGN.md` says what
+/// each one is for. They are `0xFFRRGGBB`, the form the overlay draws with, and
+/// [`rgb`] strips the alpha byte for a [`Palette`]. A test below keeps them in
+/// step with the JSON.
+pub mod tokens {
+    /// Panel and card fill.
+    pub const SURFACE: u32 = 0xFF12_1726;
+    /// Identity, selection and the primary action.
+    pub const AMBER: u32 = 0xFFFF_9F1C;
+    /// Live data read out of the running game, and the frame around it.
+    pub const TEAL: u32 = 0xFF2E_C4B6;
+    /// Body text.
+    pub const INK: u32 = 0xFFF7_F3EC;
+    /// Secondary text: labels, hints, captions.
+    pub const DIM: u32 = 0xFF96_A0B4;
+    /// Text drawn on an amber fill.
+    pub const ON_ACCENT: u32 = 0xFF10_141F;
+    pub const SUCCESS: u32 = 0xFF3D_DC97;
+    pub const WARNING: u32 = 0xFFFF_C24D;
+    pub const DANGER: u32 = 0xFFE5_5A5A;
+}
+
+/// A token without its alpha byte, as a [`Palette`] stores it.
+const fn rgb(color: u32) -> u32 {
+    color & 0x00FF_FFFF
+}
+
 /// Number of selectable themes. Kept in sync with [`THEMES`].
 pub const THEME_COUNT: u8 = 4;
 
@@ -72,35 +101,36 @@ const BASE: Palette = Palette {
     backdrop_bottom: 0x0014_1B2A,
     backdrop_band: 0x001E_2A3F,
 
-    surface: 0x0012_1726,
+    surface: rgb(tokens::SURFACE),
     surface_raised: 0x001A_2133,
     surface_sunken: 0x000C_101B,
-    border: 0x002E_C4B6,
+    border: rgb(tokens::TEAL),
 
     chrome: 0x0016_1C2B,
     chrome_hover: 0x0023_2C42,
     chrome_active: 0x002E_3A57,
     chrome_border: 0x0031_3C55,
 
-    ink: 0x00F7_F3EC,
-    ink_muted: 0x0096_A0B4,
+    ink: rgb(tokens::INK),
+    ink_muted: rgb(tokens::DIM),
     ink_disabled: 0x005A_6375,
-    ink_on_accent: 0x0010_141F,
+    ink_on_accent: rgb(tokens::ON_ACCENT),
 
-    accent: 0x00FF_9F1C,
-    accent_alt: 0x002E_C4B6,
+    accent: rgb(tokens::AMBER),
+    accent_alt: rgb(tokens::TEAL),
     selection: 0x002E_3A57,
-    focus_ring: 0x00FF_9F1C,
+    focus_ring: rgb(tokens::AMBER),
 
-    success: 0x005A_DC80,
-    warning: 0x00FF_C24D,
-    danger: 0x00E5_5A5A,
+    success: rgb(tokens::SUCCESS),
+    warning: rgb(tokens::WARNING),
+    danger: rgb(tokens::DANGER),
 };
 
 /// The built-in themes, indexed by the persisted theme id.
 pub static THEMES: [Palette; THEME_COUNT as usize] = [
     Palette {
-        name: "Midnight",
+        // The web player's default theme carries the same name and colours.
+        name: "Amber",
         ..BASE
     },
     Palette {
@@ -165,6 +195,57 @@ pub fn theme_uses_wallpaper(theme: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `color` table of `docs/design-tokens.json`, as `0xFFRRGGBB`.
+    fn shared_tokens() -> std::collections::HashMap<String, u32> {
+        let json: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../docs/design-tokens.json"))
+                .expect("design-tokens.json parses");
+        json["color"]
+            .as_object()
+            .expect("design-tokens.json has a color table")
+            .iter()
+            .map(|(name, value)| {
+                let hex = value.as_str().expect("colours are strings");
+                let rgb = u32::from_str_radix(hex.trim_start_matches('#'), 16)
+                    .expect("colours are #rrggbb");
+                (name.clone(), 0xFF00_0000 | rgb)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn desktop_tokens_match_the_shared_palette() {
+        let shared = shared_tokens();
+        for (name, value) in [
+            ("surface", tokens::SURFACE),
+            ("amber", tokens::AMBER),
+            ("teal", tokens::TEAL),
+            ("ink", tokens::INK),
+            ("dim", tokens::DIM),
+            ("on-accent", tokens::ON_ACCENT),
+            ("success", tokens::SUCCESS),
+            ("warning", tokens::WARNING),
+            ("danger", tokens::DANGER),
+        ] {
+            assert_eq!(
+                Some(&value),
+                shared.get(name),
+                "tokens::{name} has drifted from docs/design-tokens.json"
+            );
+        }
+    }
+
+    #[test]
+    fn the_default_theme_wears_the_shared_palette() {
+        let amber = palette(0);
+        assert_eq!(amber.name, "Amber");
+        assert_eq!(amber.accent, rgb(tokens::AMBER));
+        assert_eq!(amber.accent_alt, rgb(tokens::TEAL));
+        assert_eq!(amber.ink, rgb(tokens::INK));
+        assert_eq!(amber.ink_muted, rgb(tokens::DIM));
+        assert_eq!(amber.surface, rgb(tokens::SURFACE));
+    }
 
     #[test]
     fn every_theme_has_a_name() {
