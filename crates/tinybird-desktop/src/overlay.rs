@@ -31,6 +31,92 @@ pub struct HomeScreen<'a> {
 
 pub struct PauseScreen<'a> {
     pub rom_title: Option<&'a str>,
+    /// Row the keyboard has selected.
+    pub selected: usize,
+    /// Row under the pointer, if any.
+    pub hovered: Option<usize>,
+}
+
+/// The pause menu's rows, each with the key that does the same thing
+/// anywhere. The caller maps a row index to its command.
+pub const PAUSE_ITEMS: [(&str, &str); 6] = [
+    ("Resume", "Esc"),
+    ("Save state...", "F5"),
+    ("Load state...", "F8"),
+    ("Open ROM...", "O"),
+    ("Reset", "R"),
+    ("Quit tinyBird", ""),
+];
+
+const PAUSE_PAD: usize = 16;
+const PAUSE_HEADER_H: usize = 28 + 18 + 12; // "PAUSED", ROM name, rule
+const PAUSE_ROW_H: usize = 18;
+const PAUSE_HINT: &str = "Up/Down choose  Enter select";
+
+/// Where the pause panel and its rows sit in a content area of
+/// `buf_w` x `buf_h`. Drawing and pointer hit-testing both use it, so a click
+/// always lands on the row that was drawn there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PauseLayout {
+    pub panel_x: usize,
+    pub panel_y: usize,
+    pub panel_w: usize,
+    pub panel_h: usize,
+    pub row_x: usize,
+    pub row_w: usize,
+    pub first_row_y: usize,
+}
+
+impl PauseLayout {
+    /// The row at `(x, y)`, in content-area coordinates.
+    pub fn item_at(&self, x: usize, y: usize) -> Option<usize> {
+        if x < self.row_x || x >= self.row_x + self.row_w || y < self.first_row_y {
+            return None;
+        }
+        let row = (y - self.first_row_y) / PAUSE_ROW_H;
+        (row < PAUSE_ITEMS.len()).then_some(row)
+    }
+}
+
+/// The ROM name as the pause panel shows it: shortened to fit the window.
+fn pause_title(rom_title: Option<&str>, buf_w: usize) -> String {
+    let full = rom_title.unwrap_or("No ROM");
+    let room = buf_w.saturating_sub(16 + PAUSE_PAD * 2) / (CHAR_W + 1);
+    if full.chars().count() > room && room > 3 {
+        format!("{}...", full.chars().take(room - 3).collect::<String>())
+    } else {
+        full.to_string()
+    }
+}
+
+pub fn pause_layout(buf_w: usize, buf_h: usize, rom_title: Option<&str>) -> PauseLayout {
+    let title = pause_title(rom_title, buf_w);
+    let widest_row = PAUSE_ITEMS
+        .iter()
+        .map(|(label, key)| text_width(label, 1) + 32 + text_width(key, 1) + 16)
+        .max()
+        .unwrap_or(0);
+    let widest = widest_row
+        .max(text_width("PAUSED", 2))
+        .max(text_width(&title, 1))
+        .max(text_width(PAUSE_HINT, 1));
+    let panel_w = (widest + PAUSE_PAD * 2)
+        .min(buf_w.saturating_sub(16))
+        .max(200);
+    let panel_h =
+        (PAUSE_PAD + PAUSE_HEADER_H + PAUSE_ITEMS.len() * PAUSE_ROW_H + 8 + 12 + PAUSE_PAD / 2)
+            .min(buf_h.saturating_sub(8));
+    let panel_x = buf_w.saturating_sub(panel_w) / 2;
+    let panel_y = buf_h.saturating_sub(panel_h) / 2;
+    PauseLayout {
+        panel_x,
+        panel_y,
+        panel_w,
+        panel_h,
+        row_x: panel_x + 12,
+        row_w: panel_w.saturating_sub(24),
+        first_row_y: panel_y + PAUSE_PAD + PAUSE_HEADER_H,
+    }
 }
 
 pub struct Toast<'a> {
@@ -3431,80 +3517,83 @@ pub fn draw_home_screen(buf: &mut [u32], buf_w: usize, buf_h: usize, screen: Hom
 
 pub fn draw_pause_screen(buf: &mut [u32], buf_w: usize, buf_h: usize, screen: PauseScreen<'_>) {
     let panel_bg = 0xFF_16_12_1C;
+    let hover_bg = 0xFF_2A_24_33;
     let ink = 0xFF_F7_F1_E8;
     let muted = 0xFF_A4_9B_AE;
     let accent = 0xFF_FF_9F_1C;
     let accent_2 = 0xFF_72_E0_D1;
 
-    // The panel is sized from what it holds. It used to be a fixed box of at
-    // most 300x168, which the save line overran on both sides and the last
-    // line overran at the bottom.
-    const LINES: [(&str, bool); 7] = [
-        ("Resume: [Esc]", true),
-        ("Open ROM: [O]", true),
-        ("Save: [F5]  Load: [F8]", true),
-        ("Speed: [1] [2] [4]", false),
-        ("HUD: [F1]  Team: [F2]", false),
-        ("Fullscreen: [F9]  Theme: [F12]", false),
-        ("Reset: [R]  Dashboard: [F6]", false),
-    ];
-    const LINE_H: usize = 14;
-    const PAD: usize = 16;
-    const HEADER_H: usize = 28 + 18 + 12; // title, ROM name, rule
-
-    let full_title = screen.rom_title.unwrap_or("No ROM");
-    let room = buf_w.saturating_sub(16 + PAD * 2) / (CHAR_W + 1);
-    let short_title;
-    let title = if full_title.chars().count() > room && room > 3 {
-        short_title = format!(
-            "{}...",
-            full_title.chars().take(room - 3).collect::<String>()
-        );
-        short_title.as_str()
-    } else {
-        full_title
-    };
-    let widest = LINES
-        .iter()
-        .map(|(text, _)| text_width(text, 1))
-        .chain([text_width("PAUSED", 2), text_width(title, 1)])
-        .max()
-        .unwrap_or(0);
-    let panel_w = (widest + PAD * 2).min(buf_w.saturating_sub(16)).max(160);
-    let panel_h = (PAD + HEADER_H + LINES.len() * LINE_H + PAD / 2).min(buf_h.saturating_sub(8));
-    let panel_x = (buf_w.saturating_sub(panel_w)) / 2;
-    let panel_y = (buf_h.saturating_sub(panel_h)) / 2;
-
+    // A menu rather than a list of shortcuts: the rows can be chosen with the
+    // arrows and Enter or clicked, and each names its key for next time.
+    let layout = pause_layout(buf_w, buf_h, screen.rom_title);
+    let title = pause_title(screen.rom_title, buf_w);
     draw_panel(
-        buf, buf_w, buf_h, panel_x, panel_y, panel_w, panel_h, panel_bg, accent_2, accent,
+        buf,
+        buf_w,
+        buf_h,
+        layout.panel_x,
+        layout.panel_y,
+        layout.panel_w,
+        layout.panel_h,
+        panel_bg,
+        accent_2,
+        accent,
     );
 
-    let center_x = panel_x + panel_w / 2;
-    let mut y = panel_y + PAD;
+    let center_x = layout.panel_x + layout.panel_w / 2;
+    let mut y = layout.panel_y + PAUSE_PAD;
     draw_text_centered(
         buf, buf_w, buf_h, center_x, y, "PAUSED", 2, accent, panel_bg,
     );
     y += 28;
-    draw_text_centered(buf, buf_w, buf_h, center_x, y, title, 1, ink, panel_bg);
+    draw_text_centered(buf, buf_w, buf_h, center_x, y, &title, 1, ink, panel_bg);
     y += 18;
+    fill_rect(buf, buf_w, buf_h, layout.row_x, y, layout.row_w, 1, muted);
 
-    fill_rect(
-        buf,
-        buf_w,
-        buf_h,
-        panel_x + 12,
-        y,
-        panel_w.saturating_sub(24),
-        1,
-        muted,
-    );
-    y += 12;
-
-    for (text, primary) in LINES {
-        let colour = if primary { ink } else { muted };
-        draw_text_centered(buf, buf_w, buf_h, center_x, y, text, 1, colour, panel_bg);
-        y += LINE_H;
+    for (index, (label, key)) in PAUSE_ITEMS.iter().enumerate() {
+        let row_y = layout.first_row_y + index * PAUSE_ROW_H;
+        let selected = index == screen.selected;
+        let (bg, fg, key_fg) = if selected {
+            (accent, panel_bg, panel_bg)
+        } else if screen.hovered == Some(index) {
+            (hover_bg, ink, muted)
+        } else {
+            (panel_bg, ink, muted)
+        };
+        if bg != panel_bg {
+            fill_rect(
+                buf,
+                buf_w,
+                buf_h,
+                layout.row_x,
+                row_y,
+                layout.row_w,
+                PAUSE_ROW_H - 2,
+                bg,
+            );
+        }
+        let text_y = row_y + (PAUSE_ROW_H - 2 - CHAR_H) / 2;
+        draw_text(
+            buf,
+            buf_w,
+            buf_h,
+            layout.row_x + 8,
+            text_y,
+            label,
+            1,
+            fg,
+            bg,
+        );
+        if !key.is_empty() {
+            let key_x = (layout.row_x + layout.row_w).saturating_sub(8 + text_width(key, 1));
+            draw_text(buf, buf_w, buf_h, key_x, text_y, key, 1, key_fg, bg);
+        }
     }
+
+    let hint_y = layout.first_row_y + PAUSE_ITEMS.len() * PAUSE_ROW_H + 8;
+    draw_text_centered(
+        buf, buf_w, buf_h, center_x, hint_y, PAUSE_HINT, 1, muted, panel_bg,
+    );
 }
 
 pub fn draw_toast(buf: &mut [u32], buf_w: usize, buf_h: usize, toast: Toast<'_>) {
@@ -3738,7 +3827,7 @@ pub fn draw_theme_menu(buf: &mut [u32], buf_w: usize, buf_h: usize, menu: ThemeM
 
 #[cfg(test)]
 mod tests {
-    use super::wrap_words;
+    use super::{pause_layout, wrap_words, PAUSE_ITEMS, PAUSE_ROW_H};
 
     #[test]
     fn wrap_words_breaks_at_spaces_within_the_width() {
@@ -3750,6 +3839,24 @@ mod tests {
     #[test]
     fn wrap_words_shortens_a_word_longer_than_a_line() {
         assert_eq!(wrap_words("Supercalifragilistic ok", 8), ["Super...", "ok"]);
+    }
+
+    #[test]
+    fn pause_rows_sit_inside_the_panel_and_hit_test_to_themselves() {
+        let layout = pause_layout(720, 480, Some("pokemon_fire_red"));
+        let last_row_bottom = layout.first_row_y + PAUSE_ITEMS.len() * PAUSE_ROW_H;
+        assert!(last_row_bottom < layout.panel_y + layout.panel_h);
+        assert!(layout.row_x + layout.row_w <= layout.panel_x + layout.panel_w);
+        for row in 0..PAUSE_ITEMS.len() {
+            let y = layout.first_row_y + row * PAUSE_ROW_H + PAUSE_ROW_H / 2;
+            assert_eq!(layout.item_at(layout.row_x + 4, y), Some(row));
+        }
+        assert_eq!(
+            layout.item_at(layout.row_x + 4, layout.first_row_y - 1),
+            None
+        );
+        assert_eq!(layout.item_at(layout.row_x + 4, last_row_bottom), None);
+        assert_eq!(layout.item_at(layout.panel_x, layout.first_row_y), None);
     }
 
     #[test]

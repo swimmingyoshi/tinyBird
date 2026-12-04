@@ -695,10 +695,12 @@ impl App {
         }
     }
 
-    fn toggle_pause(&mut self) {
+    pub(crate) fn toggle_pause(&mut self) {
         match self.gba.state {
             tinybird_core::GbaState::Running => {
                 self.gba.pause();
+                // Every pause opens the menu on Resume, however it was paused.
+                self.pause_selected = 0;
                 self.set_status("Paused", overlay::ToastTone::Info);
             }
             tinybird_core::GbaState::Paused => {
@@ -850,7 +852,7 @@ impl App {
         self.ui_input
             .set_pointer(x.round() as i32, y.round() as i32);
         self.update_chrome_reveal();
-        if self.chrome_visible() || self.menu_state.is_open() {
+        if self.chrome_visible() || self.menu_state.is_open() || self.pause_menu_open() {
             self.request_redraw();
         }
     }
@@ -863,7 +865,79 @@ impl App {
 
     pub(crate) fn on_mouse_button(&mut self, button: UiMouseButton, pressed: bool) {
         self.ui_input.set_button(button, pressed);
+        if pressed && button == UiMouseButton::Left {
+            if let Some(index) = self.pause_item_at_pointer() {
+                self.activate_pause_item(index);
+            }
+        }
         self.request_redraw();
+    }
+
+    // ------------------------------------------------------------ pause menu
+
+    /// Whether the pause menu is the thing taking input: paused with a game
+    /// in, and nothing drawn over it that has its own keys.
+    pub(crate) fn pause_menu_open(&self) -> bool {
+        self.rom_loaded
+            && self.gba.state == tinybird_core::GbaState::Paused
+            && self.save_state_menu.is_none()
+            && self.theme_menu_selected.is_none()
+            && !self.menu_state.is_open()
+    }
+
+    /// The pause menu row under the pointer, if the menu is open.
+    pub(crate) fn pause_item_at_pointer(&self) -> Option<usize> {
+        if !self.pause_menu_open() {
+            return None;
+        }
+        let (x, y) = self.ui_input.pointer()?;
+        let (win_w, win_h) = (self.surface_size.0 as usize, self.surface_size.1 as usize);
+        let content = self.chrome_layout(win_w, win_h).content;
+        let (x, y) = (x - content.x, y - content.y);
+        if x < 0 || y < 0 {
+            return None;
+        }
+        overlay::pause_layout(win_w, content.h.max(0) as usize, self.rom_title.as_deref())
+            .item_at(x as usize, y as usize)
+    }
+
+    /// Arrow keys move the selection, Enter (or Space, or the A button's Z)
+    /// chooses it. Returns `true` when the key was the menu's.
+    pub(crate) fn handle_pause_menu_key(&mut self, key: &winit::keyboard::Key) -> bool {
+        use winit::keyboard::{Key, NamedKey};
+        let count = overlay::PAUSE_ITEMS.len();
+        match key {
+            Key::Named(NamedKey::ArrowUp) => {
+                self.pause_selected = (self.pause_selected + count - 1) % count;
+            }
+            Key::Named(NamedKey::ArrowDown) => {
+                self.pause_selected = (self.pause_selected + 1) % count;
+            }
+            Key::Named(NamedKey::Enter | NamedKey::Space) => {
+                self.activate_pause_item(self.pause_selected);
+            }
+            Key::Character(c) if c.eq_ignore_ascii_case("z") => {
+                self.activate_pause_item(self.pause_selected);
+            }
+            _ => return false,
+        }
+        self.request_redraw();
+        true
+    }
+
+    /// Run the pause menu row `index`, in the order of `overlay::PAUSE_ITEMS`.
+    fn activate_pause_item(&mut self, index: usize) {
+        self.pause_selected = index;
+        let command = match index {
+            0 => UiCommand::TogglePause,
+            1 => UiCommand::OpenSaveStateManager,
+            2 => UiCommand::OpenLoadStateManager,
+            3 => UiCommand::OpenRom,
+            4 => UiCommand::Reset,
+            5 => UiCommand::Exit,
+            _ => return,
+        };
+        self.run_command(command);
     }
 
     pub(crate) fn on_mouse_wheel(&mut self, delta: f32) {
