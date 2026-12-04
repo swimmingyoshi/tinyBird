@@ -89,12 +89,17 @@ Two things to know:
 `GET /bios` serves `gba_bios.bin` from the machine running the server, and the
 page loads it before any ROM.
 
-This matters more than "highest compatibility" suggests. Games decompress their
-graphics through BIOS SWI calls, and the core's high-level stand-ins are not
-accurate enough for all of them. Pokemon FireRed without a BIOS renders at full
-speed with missing sprites, corrupt tiles, and colour-bar artefacts — measured
-at 22 distinct colours on the intro screen against 51 with a real dump, and 27%
-of pixels wrong. It looks like a graphics bug in the browser build; it is not.
+As with most GBA emulators, the original BIOS is needed for games to run as
+they do on hardware. Games copy, clear and decompress their graphics through
+BIOS SWI calls. Without a dump the core answers the common ones with
+high-level stand-ins, which cover what the test games use but not every call
+or its timing.
+
+A missing BIOS shows up as wrong graphics, not as an error, so it is easy to
+mistake for a rendering bug. Check the player's status line or the start page
+before chasing one. (Until the stand-ins' CpuSet read its control bits the
+right way round, FireRed without a BIOS lost its sprites and filled its text
+windows with garbage, which is exactly that kind of misleading symptom.)
 
 The image is never bundled: a BIOS dump is copyrighted, `*.bin` is gitignored,
 and a 404 is normal. The page then warns rather than failing.

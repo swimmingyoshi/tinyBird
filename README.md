@@ -29,8 +29,18 @@ experiments with a hybrid visual/RAM network, see [Local AI training](docs/local
 ## Requirements
 
 - Rust (stable)
-- A GBA BIOS dump at `./gba_bios.bin` for the highest compatibility
 - A GBA ROM (`.gba` or `.bin`)
+- **The original GBA BIOS**, dumped from your own console, at `./gba_bios.bin`
+
+As with most GBA emulators, the real BIOS is needed for games to run as they
+do on hardware. It cannot be distributed, so this repository does not include
+one; `.gitignore` keeps a local copy out of commits.
+
+Without it, tinyBird falls back to built-in stand-ins for the BIOS calls games
+make most (memory copies, decompression, division and the like). Many games
+boot and play that way, but the stand-ins do not cover every call or how long
+each takes, so expect graphical glitches and the occasional game that does not
+work. Report a problem only once you have reproduced it with a real BIOS.
 
 ## Build & Run
 
@@ -55,7 +65,8 @@ The browser player and add-on tools run from a local server; see [Web](#web).
 
 Startup behavior:
 
-- If `gba_bios.bin` exists in the repo root, it is loaded automatically.
+- If `gba_bios.bin` exists in the repo root, it is loaded automatically. If it
+  does not, the console, the home screen and the browser player all say so.
 - If exactly one ROM exists in `./roms/`, it is loaded automatically.
 - Otherwise, launch the app and press `O` to pick a ROM.
 

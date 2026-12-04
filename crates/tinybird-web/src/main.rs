@@ -22,10 +22,10 @@ const DEFAULT_ADDON_DIR: &str = "addons";
 const DEFAULT_ROM_DIR: &str = "roms";
 /// BIOS image served to the browser.
 ///
-/// Games decompress their graphics through BIOS SWI calls, and the core's
-/// high-level stand-ins are not accurate enough for all of them — Pokemon
-/// FireRed renders with missing sprites and corrupt tiles without a real dump.
-/// The desktop app already loads this file; the browser needs it too.
+/// As in most GBA emulators, the original BIOS is needed for games to run as
+/// on hardware; without it the core falls back to high-level stand-ins for the
+/// common SWI calls. The desktop app already loads this file; the browser
+/// needs it too.
 const DEFAULT_BIOS_PATH: &str = "gba_bios.bin";
 /// Where `cargo build --target wasm32-unknown-unknown --release` leaves the module.
 const DEFAULT_WASM_PATH: &str = "target/wasm32-unknown-unknown/release/tinybird_wasm.wasm";
@@ -259,8 +259,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if !bios_ready {
         println!();
-        println!("  No {bios_display}: games that decompress graphics through BIOS");
-        println!("  calls will render incorrectly. Copy a GBA BIOS dump there.");
+        println!("  No GBA BIOS at {bios_display}. Like most GBA emulators, tinyBird");
+        println!("  needs the original BIOS, dumped from your own console, for games");
+        println!("  to run as on hardware. Until then built-in stand-ins are used:");
+        println!("  expect graphical glitches and some games not working.");
     }
     if !wasm_ready {
         println!();
@@ -505,7 +507,7 @@ async fn bios_image(State(state): State<AppState>) -> Response {
         Ok(bytes) => binary(StatusCode::OK, bytes, "application/octet-stream"),
         Err(_) => json_error(
             StatusCode::NOT_FOUND,
-            "No BIOS image. Put gba_bios.bin beside the server for full accuracy.",
+            "No BIOS image. Put the original GBA BIOS at gba_bios.bin beside the server.",
         ),
     }
 }

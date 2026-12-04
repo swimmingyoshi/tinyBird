@@ -2904,17 +2904,16 @@ async function boot() {
   fitScreen();
   restorePreferences();
 
-  // Load the BIOS before any ROM. Games decompress graphics through BIOS SWI
-  // calls, and the core's high-level stand-ins are not accurate enough for all
-  // of them — without this, FireRed renders with missing sprites and corrupt
-  // tiles while running at full speed, which looks like a graphics bug.
+  // Load the BIOS before any ROM. As in most GBA emulators, the original BIOS
+  // is needed; without it the core falls back to high-level stand-ins, and
+  // what they get wrong shows up as graphics glitches, not as an error.
   const biosLoaded = await loadBios();
 
   setLink("idle", "ready");
   say(
     biosLoaded
       ? "Pick a ROM to start."
-      : "No BIOS found — some games will render incorrectly. Pick a ROM to start.",
+      : "No BIOS: tinyBird needs the original GBA BIOS, like most emulators. Choose it under Audio & video or put it at gba_bios.bin; until then, expect glitches.",
     biosLoaded ? "" : "bad",
   );
 
