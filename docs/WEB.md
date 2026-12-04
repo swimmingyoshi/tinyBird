@@ -435,6 +435,14 @@ when the game has actually written to it rather than several times a second.
 
 All four GBA backup types work: SRAM, flash 64K, flash 128K, and EEPROM.
 
+The checkpoint also records which BIOS its state ran against, and refuses to
+continue against another. The common way to hit that is not a different BIOS
+but none: the page was open, or came back from the browser's cache, while the
+local server was stopped, so `/bios` never arrived. The page says so in the
+header and above the ROM list, Continue fetches the BIOS again before it
+checks, and coming back to the tab retries the server, so starting it again is
+enough.
+
 ### Saves from the hosted site
 
 States downloaded from the hosted site's vault are wrapped in a small container
