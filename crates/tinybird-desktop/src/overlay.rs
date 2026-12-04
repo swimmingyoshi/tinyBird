@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tinybird_addons::schema::{AddonSection, AddonSectionContent};
 
 use crate::pokemon_assets::{PokemonSpriteStore, SpriteBitmap};
+use crate::ui::theme::tokens;
 use tinybird_games::{
     AddonData, FireRedAreaSnapshot, FireRedBattleSnapshot, FireRedEncounterEntry,
     FireRedEncounterGroup, FireRedMoveSlot, FireRedPartyMember, FireRedSnapshot, FireRedStatSpread,
@@ -229,12 +230,7 @@ pub fn dashboard_layout_label(layout: u8) -> &'static str {
 }
 
 pub fn dashboard_theme_label(theme: u8) -> &'static str {
-    match theme % DASHBOARD_THEME_COUNT {
-        0 => "Midnight",
-        1 => "Verdant",
-        2 => "Cobalt",
-        _ => "Wallpaper",
-    }
+    crate::ui::theme::theme_label(theme)
 }
 
 /// Whether addon panels show developer readouts: memory addresses, slot
@@ -1086,11 +1082,11 @@ pub fn draw_addon_panel(
     dashboard_theme: u8,
     wallpaper: Option<&DashboardWallpaper>,
 ) {
-    let panel_bg = 0xFF_12_17_26;
-    let ink = 0xFF_F7_F3_EC;
-    let muted = 0xFF_96_A0_B4;
-    let accent = 0xFF_FF_9F_1C;
-    let accent_2 = 0xFF_2E_C4_B6;
+    let panel_bg = tokens::SURFACE;
+    let ink = tokens::INK;
+    let muted = tokens::DIM;
+    let accent = tokens::AMBER;
+    let accent_2 = tokens::TEAL;
 
     if expanded {
         draw_dashboard_background(buf, buf_w, buf_h, dashboard_theme, wallpaper);
@@ -1385,10 +1381,10 @@ fn draw_addon_sections(
     bottom: usize,
     sections: &[AddonSection],
 ) {
-    let ink = 0xFF_F7_F3_EC;
-    let muted = 0xFF_96_A0_B4;
-    let accent = 0xFF_FF_9F_1C;
-    let bg = 0xFF_12_17_26;
+    let ink = tokens::INK;
+    let muted = tokens::DIM;
+    let accent = tokens::AMBER;
+    let bg = tokens::SURFACE;
     let row_h = 12;
 
     if sections.is_empty() {
@@ -1568,10 +1564,10 @@ fn draw_firered_dashboard(
     data: &FireRedSnapshot,
     sprites: &PokemonSpriteStore,
 ) {
-    let panel_bg = 0xFF_12_17_26;
-    let muted = 0xFF_96_A0_B4;
-    let accent = 0xFF_FF_9F_1C;
-    let accent_2 = 0xFF_2E_C4_B6;
+    let panel_bg = tokens::SURFACE;
+    let muted = tokens::DIM;
+    let accent = tokens::AMBER;
+    let accent_2 = tokens::TEAL;
 
     let footer_y = panel_y + panel_h.saturating_sub(18);
     let content_top = panel_y + 14;
@@ -1881,9 +1877,9 @@ fn draw_firered_party_panel(
     snapshot: &FireRedSnapshot,
     sprites: &PokemonSpriteStore,
 ) {
-    let panel_bg = 0xFF_12_17_26;
-    let ink = 0xFF_F7_F3_EC;
-    let muted = 0xFF_96_A0_B4;
+    let panel_bg = tokens::SURFACE;
+    let ink = tokens::INK;
+    let muted = tokens::DIM;
 
     let body_y = if developer_readouts() {
         let summary = format!(
@@ -2050,11 +2046,11 @@ fn draw_firered_encounter_panel(
     snapshot: &FireRedSnapshot,
     sprites: &PokemonSpriteStore,
 ) {
-    let panel_bg = 0xFF_12_17_26;
-    let ink = 0xFF_F7_F3_EC;
-    let muted = 0xFF_96_A0_B4;
-    let accent = 0xFF_FF_9F_1C;
-    let accent_2 = 0xFF_2E_C4_B6;
+    let panel_bg = tokens::SURFACE;
+    let ink = tokens::INK;
+    let muted = tokens::DIM;
+    let accent = tokens::AMBER;
+    let accent_2 = tokens::TEAL;
 
     match (&snapshot.area, &snapshot.battle) {
         (Some(area), Some(battle)) => {
@@ -2221,11 +2217,11 @@ fn draw_firered_battle_panel_compact(
     }
 
     let card_bg = 0xFF_1A_23_36;
-    let border = 0xFF_FF_9F_1C;
-    let accent = 0xFF_FF_9F_1C;
-    let accent_2 = 0xFF_2E_C4_B6;
-    let ink = 0xFF_F7_F3_EC;
-    let muted = 0xFF_96_A0_B4;
+    let border = tokens::AMBER;
+    let accent = tokens::AMBER;
+    let accent_2 = tokens::TEAL;
+    let ink = tokens::INK;
+    let muted = tokens::DIM;
     let danger = 0xFF_FC_76_6A;
     let sprite_bg = 0xFF_0D_12_1F;
 
@@ -2486,11 +2482,11 @@ fn draw_firered_battle_panel(
     }
 
     let card_bg = 0xFF_1A_23_36;
-    let border = 0xFF_FF_9F_1C;
-    let accent = 0xFF_FF_9F_1C;
-    let accent_2 = 0xFF_2E_C4_B6;
-    let ink = 0xFF_F7_F3_EC;
-    let muted = 0xFF_96_A0_B4;
+    let border = tokens::AMBER;
+    let accent = tokens::AMBER;
+    let accent_2 = tokens::TEAL;
+    let ink = tokens::INK;
+    let muted = tokens::DIM;
     let danger = 0xFF_FC_76_6A;
     let sprite_bg = 0xFF_0D_12_1F;
 
@@ -2798,12 +2794,12 @@ fn draw_firered_area_panel(
         return panel_y;
     }
 
-    let panel_bg = 0xFF_12_17_26;
+    let panel_bg = tokens::SURFACE;
     let section_bg = 0xFF_18_20_33;
-    let accent = 0xFF_FF_9F_1C;
-    let accent_2 = 0xFF_2E_C4_B6;
-    let ink = 0xFF_F7_F3_EC;
-    let muted = 0xFF_96_A0_B4;
+    let accent = tokens::AMBER;
+    let accent_2 = tokens::TEAL;
+    let ink = tokens::INK;
+    let muted = tokens::DIM;
 
     fill_rect(buf, buf_w, buf_h, panel_x, panel_y, panel_w, 1, accent_2);
     let mut y = panel_y + 8;
@@ -2979,7 +2975,7 @@ fn draw_encounter_row(
 
     let slot = format!("{}%", entry.slot_rate);
     let slot_x = x + w.saturating_sub(84);
-    draw_text(buf, buf_w, buf_h, slot_x, y, &slot, 1, 0xFF_2E_C4_B6, bg);
+    draw_text(buf, buf_w, buf_h, slot_x, y, &slot, 1, tokens::TEAL, bg);
 
     let catch = format!("C{}", entry.catch_rate);
     let catch_x = x + w.saturating_sub(text_width(&catch, 1));
@@ -3028,10 +3024,10 @@ fn draw_firered_party_card(
     sprites: &PokemonSpriteStore,
 ) {
     let card_bg = 0xFF_1A_23_36;
-    let card_border = 0xFF_2E_C4_B6;
-    let accent = 0xFF_FF_9F_1C;
-    let ink = 0xFF_F7_F3_EC;
-    let muted = 0xFF_96_A0_B4;
+    let card_border = tokens::TEAL;
+    let accent = tokens::AMBER;
+    let ink = tokens::INK;
+    let muted = tokens::DIM;
     let sprite_bg = 0xFF_0D_12_1F;
 
     draw_panel(buf, buf_w, buf_h, x, y, w, h, card_bg, card_border, accent);
@@ -3109,7 +3105,7 @@ fn draw_firered_party_card(
             y + 31,
             &short_label(&ivs, if w >= 280 { 30 } else { 22 }),
             1,
-            0xFF_2E_C4_B6,
+            tokens::TEAL,
             card_bg,
         );
 
@@ -3139,7 +3135,7 @@ fn draw_firered_party_card(
             y + 32,
             &short_label(&nature, if w >= 280 { 28 } else { 20 }),
             1,
-            0xFF_2E_C4_B6,
+            tokens::TEAL,
             card_bg,
         );
     }
@@ -3215,9 +3211,9 @@ fn hp_bar_color(current_hp: u16, max_hp: u16) -> u32 {
     if ratio <= 0.2 {
         0xFF_E7_43_4B
     } else if ratio <= 0.5 {
-        0xFF_FF_9F_1C
+        tokens::AMBER
     } else {
-        0xFF_3D_DC_97
+        tokens::SUCCESS
     }
 }
 
@@ -3362,8 +3358,8 @@ pub fn draw_home_screen(buf: &mut [u32], buf_w: usize, buf_h: usize, screen: Hom
     let compact = buf_h < 190 || buf_w < 300;
     let ink = 0xFF_F6_EE_DF;
     let muted = 0xFF_8C_92_A0;
-    let accent = 0xFF_FF_9F_1C;
-    let accent_2 = 0xFF_2E_C4_B6;
+    let accent = tokens::AMBER;
+    let accent_2 = tokens::TEAL;
     let panel_bg = 0xFF_11_16_27;
 
     draw_gradient_background(buf, buf_w, buf_h, 0xFF_0A_10_1E, 0xFF_1C_22_37, accent_2);
@@ -3520,7 +3516,7 @@ pub fn draw_pause_screen(buf: &mut [u32], buf_w: usize, buf_h: usize, screen: Pa
     let hover_bg = 0xFF_2A_24_33;
     let ink = 0xFF_F7_F1_E8;
     let muted = 0xFF_A4_9B_AE;
-    let accent = 0xFF_FF_9F_1C;
+    let accent = tokens::AMBER;
     let accent_2 = 0xFF_72_E0_D1;
 
     // A menu rather than a list of shortcuts: the rows can be chosen with the
@@ -3607,9 +3603,9 @@ pub fn draw_toast(buf: &mut [u32], buf_w: usize, buf_h: usize, toast: Toast<'_>)
     let y = buf_h.saturating_sub(height + 10);
 
     let (bg, border, text) = match toast.tone {
-        ToastTone::Info => (0xFF_13_1B_2F, 0xFF_2E_C4_B6, 0xFF_F4_F8_FB),
-        ToastTone::Success => (0xFF_11_22_1B, 0xFF_3D_DC_97, 0xFF_F4_F8_FB),
-        ToastTone::Warning => (0xFF_2A_17_14, 0xFF_FF_9F_1C, 0xFF_F9_F3_E6),
+        ToastTone::Info => (0xFF_13_1B_2F, tokens::TEAL, 0xFF_F4_F8_FB),
+        ToastTone::Success => (0xFF_11_22_1B, tokens::SUCCESS, 0xFF_F4_F8_FB),
+        ToastTone::Warning => (0xFF_2A_17_14, tokens::AMBER, 0xFF_F9_F3_E6),
     };
 
     draw_panel(buf, buf_w, buf_h, x, y, width, height, bg, border, border);
@@ -3627,12 +3623,12 @@ pub fn draw_toast(buf: &mut [u32], buf_w: usize, buf_h: usize, toast: Toast<'_>)
 }
 
 pub fn draw_save_state_menu(buf: &mut [u32], buf_w: usize, buf_h: usize, menu: SaveStateMenu) {
-    let panel_bg = 0xFF_12_17_26;
+    let panel_bg = tokens::SURFACE;
     let row_bg = 0xFF_1A_23_36;
-    let ink = 0xFF_F7_F3_EC;
-    let muted = 0xFF_96_A0_B4;
-    let accent = 0xFF_FF_9F_1C;
-    let accent_2 = 0xFF_2E_C4_B6;
+    let ink = tokens::INK;
+    let muted = tokens::DIM;
+    let accent = tokens::AMBER;
+    let accent_2 = tokens::TEAL;
     let danger = 0xFF_FC_76_6A;
 
     let panel_w = buf_w.saturating_sub(32).clamp(260, 420);
@@ -3731,12 +3727,12 @@ pub fn draw_save_state_menu(buf: &mut [u32], buf_w: usize, buf_h: usize, menu: S
 }
 
 pub fn draw_theme_menu(buf: &mut [u32], buf_w: usize, buf_h: usize, menu: ThemeMenu) {
-    let panel_bg = 0xFF_12_17_26;
+    let panel_bg = tokens::SURFACE;
     let row_bg = 0xFF_1A_23_36;
-    let ink = 0xFF_F7_F3_EC;
-    let muted = 0xFF_96_A0_B4;
-    let accent = 0xFF_FF_9F_1C;
-    let accent_2 = 0xFF_2E_C4_B6;
+    let ink = tokens::INK;
+    let muted = tokens::DIM;
+    let accent = tokens::AMBER;
+    let accent_2 = tokens::TEAL;
     let danger = 0xFF_FC_76_6A;
 
     let panel_w = buf_w.saturating_sub(32).clamp(280, 460);

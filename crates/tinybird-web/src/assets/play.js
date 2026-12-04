@@ -873,7 +873,7 @@ const bgClear = $('bg-clear');
 function paintSwatches(id) {
   const theme = THEMES.find((entry) => entry.id === id) ?? THEMES[0];
   themeSwatches.replaceChildren(
-    ...['--void', '--shell', '--amber', '--teal', '--play-accent'].map((token) => {
+    ...['--void', '--shell', '--amber', '--teal', '--ink'].map((token) => {
       const chip = document.createElement('span');
       chip.style.background = theme.tokens[token];
       return chip;

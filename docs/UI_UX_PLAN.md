@@ -274,7 +274,7 @@ Append entries here as work lands. Newest last.
     without a second click; hovering a submenu parent opens the submenu.
   - Disabled entries render greyed (`Hide Addon UI` with no panel shown),
     check marks render (`Export Snapshot JSON`), radio marks render
-    (`Theme > Midnight`), and shortcut hints are right-aligned.
+    (`Theme > Amber`), and shortcut hints are right-aligned.
   - `settings.json` is written to `%APPDATA%/tinyBird/` and the auto-loaded
     ROM appears in `recent_roms`.
 
