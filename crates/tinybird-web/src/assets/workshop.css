@@ -1,39 +1,39 @@
-.workshop { margin: 0 0 16px; border: 1px solid #4b5550; border-radius: 12px; background: #171d1a; color: #e5ece6; min-width: 0; }
+.workshop { margin: 0 0 16px; border: 1px solid var(--rule); border-radius: 12px; background: var(--shell); color: var(--ink); min-width: 0; }
 .workshop > summary { cursor: pointer; padding: 14px; font-weight: 650; }
-.workshop > summary span { display: block; padding: 5px 0 0 15px; color: #a7b9ac; font-size: 12px; font-weight: 400; }
+.workshop > summary span { display: block; padding: 5px 0 0 15px; color: var(--dim); font-size: 12px; font-weight: 400; }
 :is(.workshop-body, .workshop-finish) { padding: 0 14px 16px; font-size: 13px; line-height: 1.5; }
-:is(.workshop-body, .workshop-finish) section { border-top: 1px solid #38463c; padding-top: 12px; margin-top: 16px; }
+:is(.workshop-body, .workshop-finish) section { border-top: 1px solid var(--rule); padding-top: 12px; margin-top: 16px; }
 :is(.workshop-body, .workshop-finish) h3 { font-size: 15px; margin: 0 0 12px; }
 :is(.workshop-body, .workshop-finish) h4 { margin: 0 0 8px; }
-:is(.workshop-body, .workshop-finish) p { color: #b2c2b7; }
+:is(.workshop-body, .workshop-finish) p { color: var(--dim); }
 :is(.workshop-body, .workshop-finish) label { display: block; margin: 8px 0; }
-:is(.workshop-body, .workshop-finish) input:not([type=checkbox]), :is(.workshop-body, .workshop-finish) select, :is(.workshop-body, .workshop-finish) textarea { display: block; width: 100%; min-width: 0; box-sizing: border-box; padding: 8px; margin-top: 4px; border: 1px solid #526256; border-radius: 5px; background: #0e1511; color: #e5ece6; font: inherit; }
+:is(.workshop-body, .workshop-finish) input:not([type=checkbox]), :is(.workshop-body, .workshop-finish) select, :is(.workshop-body, .workshop-finish) textarea { display: block; width: 100%; min-width: 0; box-sizing: border-box; padding: 8px; margin-top: 4px; border: 1px solid var(--rule); border-radius: 5px; background: var(--play-sunk); color: var(--ink); font: inherit; }
 :is(.workshop-body, .workshop-finish) textarea { resize: vertical; }
-:is(.workshop-body, .workshop-finish) button { border: 1px solid #526256; border-radius: 5px; padding: 8px 10px; background: #26392d; color: #f0f5f1; cursor: pointer; font: inherit; }
+:is(.workshop-body, .workshop-finish) button { border: 1px solid var(--rule); border-radius: 5px; padding: 8px 10px; background: var(--play-raise); color: var(--ink); cursor: pointer; font: inherit; }
 :is(.workshop-body, .workshop-finish) button:disabled { opacity: .5; cursor: default; }
-:is(.workshop-body, .workshop-finish) :is(button,input,select,textarea,a,summary):focus-visible { outline: 2px solid #a5e7af; outline-offset: 2px; }
+:is(.workshop-body, .workshop-finish) :is(button,input,select,textarea,a,summary):focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 .workshop-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; }
 .workshop-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
 .workshop-actions select { flex: 1; }
 .workshop-results { max-height: 180px; overflow: auto; display: grid; gap: 4px; }
 .workshop-results button { text-align: left; font-family: monospace; }
 .workshop-field { display: flex; align-items: center; justify-content: space-between; gap: 6px; overflow-wrap: anywhere; margin: 8px 0; }
-.workshop-preview { margin: 12px 0; padding: 12px; border: 1px solid #405646; border-radius: 8px; background: #101a14; }
+.workshop-preview { margin: 12px 0; padding: 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--play-sunk); }
 .workshop-preview dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; margin: 0; }
-.workshop-preview dd { margin: 0; font-variant-numeric: tabular-nums; color: #b5f0bc; }
+.workshop-preview dd { margin: 0; font-variant-numeric: tabular-nums; color: var(--teal); }
 .workshop-preview pre { overflow: auto; max-height: 260px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .workshop [hidden] { display: none !important; }
-.workshop [data-message] { color: #d9edb4; }
+.workshop [data-message] { color: var(--ink); }
 @media (max-width: 560px) { .workshop-grid { grid-template-columns: 1fr; } }
 
 /* Named observations stay separate from the reader manifest. */
-.workshop-observations { margin: 16px 0; padding: 14px; border: 1px solid #365145; border-radius: 10px; background: #11251e; }
+.workshop-observations { margin: 16px 0; padding: 14px; border: 1px solid color-mix(in srgb, var(--teal) 40%, var(--rule)); border-radius: 10px; background: color-mix(in srgb, var(--teal) 12%, var(--shell)); }
 .workshop-observations > summary { cursor: pointer; font-weight: 600; }
-.workshop-observations p { font-size: 12px; line-height: 1.6; color: #abc5b8; }
+.workshop-observations p { font-size: 12px; line-height: 1.6; color: var(--dim); }
 .workshop-observations form { display: grid; gap: 10px; }
 .workshop-observations ul { padding: 0; list-style: none; }
-.workshop-observations li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 0; border-top: 1px solid #365145; }
+.workshop-observations li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 0; border-top: 1px solid color-mix(in srgb, var(--teal) 40%, var(--rule)); }
 .workshop-observations li > span { display: grid; flex: 1 1 140px; gap: 3px; overflow-wrap: anywhere; }
-.workshop-observations li small { color: #abc5b8; }
-.workshop-observations output { font: 13px monospace; color: #d0f5db; }
+.workshop-observations li small { color: var(--dim); }
+.workshop-observations output { font: 13px monospace; color: var(--teal); }
 .workshop-observations .observation-import { max-width: 100%; font-size: 12px; }

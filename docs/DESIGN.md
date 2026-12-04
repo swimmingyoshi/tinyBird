@@ -36,6 +36,12 @@ Other themes (Verdant and Cobalt on the desktop; Midnight, Game Boy, Ember and
 Orchid on the web) swap these values but keep the roles. The default theme on
 both is called Amber and uses the table above.
 
+On the web, every page puts the stored theme on itself with `mountTheme()`
+from `theme.js` (`/play` directly, the others through `page.js`), so the
+palette picked on `/play` is the one every page wears. Page stylesheets take
+their colours from the custom properties, never from fixed hex values;
+`tests/page_shell.rs` and `tests/design_tokens.rs` check both.
+
 ## Type
 
 | Role | Desktop | Web |

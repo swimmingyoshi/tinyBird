@@ -1,8 +1,27 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>tinyBird · Memory sheets</title><link rel="stylesheet" href="/console.css"><link rel="stylesheet" href="/addons.css"></head>
-<body><main class="rig site-page addons-page"><section class="panel addon-panel">
-<a href="/addon#workshop">← Workshop</a><h1>From a memory address to a shared reader</h1>
-<p>A memory sheet is a runnable add-on with documented fields. Publish one from Share, or export its JSON. Community → Public memory sheets lets players search labels, addresses, and game codes, inspect definitions, and use a release as a starting point.</p>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>tinyBird · Memory sheets</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Silkscreen:wght@400;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/console.css"><link rel="stylesheet" href="/addons.css"></head>
+<body><div class="rig site-page addons-page">
+  <header class="bar">
+    <a class="bar__mark" href="/">
+      <span class="bar__glyph" aria-hidden="true"></span>
+      tinyBird
+    </a>
+    <nav class="bar__nav" aria-label="Main navigation">
+      <a href="/">Start</a>
+      <a href="/play">Play</a>
+      <a href="/addons">Add-ons</a>
+    </nav>
+    <p class="bar__state" id="link-state" data-state="idle" data-auto="server">
+      <span class="dot" aria-hidden="true"></span><span id="link-label">checking</span>
+    </p>
+  </header>
+<main><section class="panel addon-panel">
+<a href="/addons#workshop">← Workshop</a><h1>From a memory address to a shared reader</h1>
+<p>A memory sheet is a runnable add-on with documented fields. Export its JSON from the Workshop to keep it or pass it on, and import someone else's the same way.</p>
 <h2>1. Direct values</h2><p>Unsigned numbers are little-endian. A field carries a label, a read definition, and optional discovery notes. For English FireRed revision 0, the compiled reader uses a party base of <code>0x02024284</code>. Each party record is 100 bytes; current HP is at byte 86 and maximum HP at byte 88.</p>
 <pre>{
   "label": "First party member HP",
@@ -17,8 +36,8 @@
 <h2>3. Text and encoded data</h2><pre>{ "label": "ROM code", "read": { "text": { "at": "0x080000AC", "len": 4 } } }</pre>
 <p>Text reads and text searches use ASCII. Pokémon names use a custom alphabet; parts of Pokémon records are also encrypted and reordered. TinyBird's compiled reader handles those transformations. A plain address sheet cannot reproduce a custom decoder. Search raw bytes with patterns such as <code>0F ?? 2A 00</code> when you know part of the stored representation.</p>
 <h2>4. Document what you found</h2><p>Record the meaning, type, game version, when the value is valid, and how you tested it. Include whether a reset or save load changes the address. Unknown starting values, changed/unchanged scans, numeric ranges, and scanning every byte can help narrow candidates. A matching address is a candidate until you test it in different game situations.</p>
-<h2>5. Share the definitions</h2><p>Sheets use the existing manifest format and add <code>"$comment": {"kind":"memory_sheet","memory_sheet_version":1}</code>. Publishing creates an immutable community release with your description and license. It shares definitions and notes, not ROMs, saves, or memory snapshots. Copies retain their source release, author, and license metadata.</p>
-<p>Compatibility is currently game code plus revision. Shared sheets are author-contributed findings; they are not automatically verified for every ROM.</p>
+<h2>5. Share the definitions</h2><p>Sheets use the existing manifest format and add <code>"$comment": {"kind":"memory_sheet","memory_sheet_version":1}</code>. Export one from the Workshop as a JSON file. The file holds definitions and notes, never ROMs, saves, or memory snapshots, so it is safe to pass around. To use one, import it under Add-ons or paste it into the JSON editor.</p>
+<p>Compatibility is currently game code plus revision. A sheet someone else made records what they found on their copy of the game; test it on yours.</p>
 <h2 id="automation">6. Use discovered values from Python</h2>
 <p>For a plain numeric field, click <b>Use this address for automation</b> in the Workshop. Give it a name such as <code>player.hp</code>, click <b>Add observation</b>, and verify its live value. <b>Automation observations</b> lets you edit, remove, import, and export these definitions independently of your reader.</p>
 <p>The exported configuration includes the loaded game's code and revision. The headless runtime checks both before applying it. Start from the same save state if the address only becomes meaningful after reaching a particular point in the game.</p>
@@ -27,4 +46,6 @@
 python examples/python/run_observations.py game.gba CODE-rN.observations.json --executable target/debug/tinybird-headless --steps 60 --frames 4 --buttons RIGHT</pre>
 <p>On Windows, append <code>.exe</code> to the executable path. Add <code>--state game.state</code> or <code>--bios gba_bios.bin</code> as needed. The Python client in <code>examples/python/tinybird.py</code> accepts <code>observations="CODE-rN.observations.json"</code>; each reset or step returns named values in <code>observation["memory"]</code>.</p>
 <p>This first version supports direct unsigned 8-, 16-, and 32-bit values. Encoded fields and pointer chains need a later observation format. ROM hacks that reuse a game's header still require address verification.</p>
-</section></main></body></html>
+</section></main></div>
+<script type="module" src="/page.js"></script>
+</body></html>

@@ -3,18 +3,27 @@
 <head>
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="dark" /><title>tinyBird · Add-ons</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Silkscreen:wght@400;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/console.css" /><link rel="stylesheet" href="/addons.css" />
   <link rel="stylesheet" href="/workshop.css" />
 </head>
 <body>
 <div class="rig site-page addons-page">
   <header class="bar">
-    <a class="bar__mark" href="/">tinyBird</a>
+    <a class="bar__mark" href="/">
+      <span class="bar__glyph" aria-hidden="true"></span>
+      tinyBird
+    </a>
     <nav class="bar__nav" aria-label="Main navigation">
       <a href="/">Start</a>
       <a href="/play">Play</a>
       <a class="is-current" aria-current="page" href="/addons">Add-ons</a>
     </nav>
+    <p class="bar__state" id="link-state" data-state="idle" data-auto="server">
+      <span class="dot" aria-hidden="true"></span><span id="link-label">checking</span>
+    </p>
   </header>
   <main>
     <h1 class="addons-title">Add-ons</h1>
@@ -61,5 +70,6 @@
     </section>
   </main>
 </div>
+<script type="module" src="/page.js"></script>
 <script type="module" src="/addons.js"></script>
 </body></html>
