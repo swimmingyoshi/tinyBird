@@ -60,5 +60,16 @@ export async function validateRecovery(record, bios) {
   if (await fingerprint(record.state) !== record.stateHash) throw new Error('The recovery state is damaged.');
   const code = String.fromCharCode(...record.rom.slice(0xac, 0xb0));
   if (code !== record.game.game_code || record.rom[0xbc] !== record.game.revision) throw new Error('The game or revision does not match this checkpoint.');
-  if ((bios ? await fingerprint(bios) : null) !== record.biosHash) throw new Error('This checkpoint needs the same BIOS used when it was saved.');
+  const biosHash = bios ? await fingerprint(bios) : null;
+  if (biosHash === record.biosHash) return;
+  // Three different problems, and each has a different way out. The common
+  // one is the first: the page loaded while the local server was down, so
+  // no BIOS arrived, and the checkpoint is fine.
+  if (record.biosHash && !biosHash) throw new Error(BIOS_MISSING);
+  if (!record.biosHash) throw new Error(BIOS_NOT_USED);
+  throw new Error(BIOS_DIFFERENT);
 }
+
+export const BIOS_MISSING = 'This checkpoint was saved with the GBA BIOS, and none is loaded. Check that the tinyBird server is running with gba_bios.bin beside it, or choose the BIOS under Audio & video, then try again.';
+export const BIOS_NOT_USED = 'This checkpoint was saved without a BIOS, so it cannot continue now that one is loaded.';
+export const BIOS_DIFFERENT = 'This checkpoint was saved with a different BIOS from the one loaded now.';

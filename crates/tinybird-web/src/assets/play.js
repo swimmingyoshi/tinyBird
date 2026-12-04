@@ -2298,6 +2298,8 @@ $('continue-playing').addEventListener('click', async () => {
   $('continue-playing').disabled = true;
   try {
     const record = await readRecovery(owner);
+    // The page may have loaded while the server was down; it may be back.
+    if (!biosBytes && record?.biosHash) await loadBios();
     await validateRecovery(record, biosBytes);
     const context = record.context;
     if (context.observations) {
@@ -2460,6 +2462,17 @@ el.optOverlayRow.addEventListener("change", () => {
 // --- BIOS ---------------------------------------------------------------
 
 /**
+ * Whether the last request to the local server got an answer. False means the
+ * page is open but `cargo run -p tinybird-web` is not (it was stopped, or the
+ * page came back from the browser's cache), which is worth saying plainly:
+ * otherwise it looks like a missing BIOS and an empty ROM folder.
+ */
+let serverReachable = true;
+
+const SERVER_DOWN =
+  "The tinyBird server is not answering, so the BIOS and the ROM folder are unavailable. Start it again with cargo run -p tinybird-web; this page reconnects when you come back to it.";
+
+/**
  * Fetch and install the BIOS image, if the server has one.
  *
  * Returns false when there is none; the emulator still runs, but games that
@@ -2472,7 +2485,14 @@ async function loadBios() {
       const bytes = Uint8Array.from(atob(stored), char => char.charCodeAt(0));
       emu.loadBios(bytes); biosBytes = bytes; return true;
     }
-    const response = await fetch("/bios");
+    let response;
+    try {
+      response = await fetch("/bios");
+      serverReachable = true;
+    } catch {
+      serverReachable = false;
+      return false;
+    }
     if (!response.ok) return false;
     // Kept, because the recovery checkpoint records which BIOS a state was
     // saved against and refuses to restore it against another.
@@ -2507,15 +2527,27 @@ function markLibrarySelection(name) {
   }
 }
 
+/** Set when the last attempt to list the ROM folder failed, so it is retried. */
+let libraryFailed = false;
+
 /** List the ROMs in the server's local folder. */
 async function loadLibrary() {
   let entries = [];
+  let failed = false;
   try {
     const response = await fetch("/api/local");
+    serverReachable = true;
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
     entries = (await response.json()).assets ?? [];
   } catch {
-    el.vaultNote.textContent = "The ROM folder could not be read. You can still open a game from disk.";
+    failed = true;
   }
+  el.vaultNote.textContent = !failed
+    ? ""
+    : serverReachable
+      ? "The ROM folder could not be read. You can still open a game from disk."
+      : "The tinyBird server is not answering, so the ROM folder cannot be listed. You can still open a game from disk.";
+  libraryFailed = failed;
   el.vaultList.hidden = entries.length === 0;
   el.vaultList.replaceChildren(...entries.map(renderLibraryRow));
   el.vaultCount.hidden = entries.length === 0;
@@ -2926,11 +2958,14 @@ async function boot() {
   // what they get wrong shows up as graphics glitches, not as an error.
   const biosLoaded = await loadBios();
 
-  setLink("idle", "ready");
+  if (serverReachable) setLink("idle", "ready");
+  else setLink("error", "server not answering");
   say(
     biosLoaded
       ? "Pick a ROM to start."
-      : "No BIOS: tinyBird needs the original GBA BIOS, like most emulators. Choose it under Audio & video or put it at gba_bios.bin; until then, expect glitches.",
+      : !serverReachable
+        ? SERVER_DOWN
+        : "No BIOS: tinyBird needs the original GBA BIOS, like most emulators. Choose it under Audio & video or put it at gba_bios.bin; until then, expect glitches.",
     biosLoaded ? "" : "bad",
   );
 
@@ -2952,5 +2987,25 @@ async function boot() {
     await loadFromUrl(requested, label);
   }
 }
+
+/**
+ * Try the server again when the page comes back into view, if it was not
+ * answering before. Starting the server and returning to the tab is then
+ * enough; nobody has to know to reload. The BIOS is only fetched while no
+ * game is loaded, because changing it under a running game would not be safe.
+ */
+async function reconnect() {
+  if (document.visibilityState !== "visible" || serverReachable || !emu) return;
+  const needsBios = !biosBytes && !emu.hasRom;
+  if (needsBios && (await loadBios())) {
+    setLink("idle", "ready");
+    say("Reconnected to the tinyBird server. BIOS loaded.", "good");
+    // A "could not continue" from while it was down no longer applies.
+    $("recovery-status").textContent = "";
+  }
+  if (libraryFailed) await loadLibrary();
+}
+document.addEventListener("visibilitychange", reconnect);
+window.addEventListener("focus", reconnect);
 
 boot();
