@@ -147,6 +147,15 @@
 .rig:where([data-play-view]) .screen__empty-title { color: #e4efee; font: 600 clamp(22px, 2.3vw, 30px) var(--body); letter-spacing: -.035em; }
 .rig:where([data-play-view]) .screen__empty-body { max-width: 45ch; font-size: 13px; line-height: 1.8; }
 .rig:where([data-play-view]) .screen__empty .vault__list { width: min(420px, 100%); margin: 0; max-height: 130px; overflow-y: auto; }
+/* The list shares a fixed 3:2 screen with the heading and the button, so it
+   only ever shows about three games. Without these two cues a longer library
+   looked complete: say how many there are, and fade the edge while more of
+   the list is below. */
+.rig:where([data-play-view]) .screen__empty .vault__count { margin: 0 0 -8px; color: #849aae; font-size: 11px; }
+.rig:where([data-play-view]) .screen__empty .vault__list[data-more="true"] { mask-image: linear-gradient(to bottom, #000 62%, transparent); }
+/* With games to list, the list is the point of the screen: the decorative
+   cartridge gives up its room to it, as it already does for the recovery card. */
+.screen__empty:has(.vault__count:not([hidden])) .empty-cartridge { display: none; }
 .rig:where([data-play-view]) #vault-load { background: var(--play-accent); border-color: var(--play-accent); color: #112b22; padding: 13px 22px; min-height: 46px; font-weight: 600; }
 .rig:where([data-play-view]) #vault-load .panel__note { color: #355c4b; }
 .empty-help { max-width: 45ch; margin: 0; color: #849aae; font-size: 11px; line-height: 1.8; }
