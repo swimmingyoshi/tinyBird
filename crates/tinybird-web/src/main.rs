@@ -63,6 +63,7 @@ const ASSETS: &[(&str, &str, &str)] = &[
     ("/pacing.js", include_str!("assets/pacing.js"), JS),
     ("/controls.js", include_str!("assets/controls.js"), JS),
     ("/theme.js", include_str!("assets/theme.js"), JS),
+    ("/page.js", include_str!("assets/page.js"), JS),
     ("/recovery.js", include_str!("assets/recovery.js"), JS),
     (
         "/memory-sheets.js",

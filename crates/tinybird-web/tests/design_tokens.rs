@@ -139,3 +139,30 @@ fn only_console_css_defines_the_palette() {
         }
     }
 }
+
+#[test]
+fn the_add_on_stylesheets_take_every_colour_from_the_theme() {
+    // These once carried their own green-and-navy set, so the Add-ons page
+    // ignored the theme chosen on /play and kept a mint accent after the rest
+    // of the site moved to amber. Shadows (#0006 and the like) are exempt:
+    // they darken whatever is underneath, whichever theme that is.
+    for file in ["addons.css", "workshop.css", "workshop-player.css"] {
+        let css = read(&assets().join(file));
+        let literals: Vec<&str> = css
+            .match_indices('#')
+            .map(|(at, _)| &css[at..])
+            .filter(|rest| {
+                let digits = rest[1..]
+                    .chars()
+                    .take_while(char::is_ascii_hexdigit)
+                    .count();
+                digits == 6
+            })
+            .map(|rest| &rest[..7])
+            .collect();
+        assert!(
+            literals.is_empty(),
+            "{file} has fixed colours {literals:?}; use the palette's custom properties"
+        );
+    }
+}
