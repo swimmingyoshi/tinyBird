@@ -471,6 +471,7 @@ impl App {
             // --- Emulation ---
             UiCommand::TogglePause => self.toggle_pause(),
             UiCommand::Reset => {
+                self.apply_pending_bios();
                 self.gba.reset();
                 self.clear_audio_output();
                 self.reset_timing_state();
@@ -810,7 +811,7 @@ impl App {
             .paths
             .screenshot_dir
             .clone()
-            .unwrap_or_else(|| PathBuf::from("stream-data/screenshots"));
+            .unwrap_or_else(|| PathBuf::from(crate::paths::DEFAULT_SCREENSHOT_DIR));
         let stem = self
             .rom_title
             .as_deref()
@@ -1149,7 +1150,7 @@ impl App {
                         if self.gba.use_bios {
                             "Loaded"
                         } else {
-                            "Missing: add gba_bios.bin"
+                            "Missing: choose it in Paths"
                         },
                     ),
                     Row::info("Settings file", shorten_path(&file, 34)),
@@ -1185,7 +1186,7 @@ impl App {
                         "LCD colours",
                         RowKind::Toggle(self.color_correction),
                     )
-                    .shortcut("C"),
+                    .shortcut_when(self.key_free("KeyC"), "C"),
                     Row::new(
                         SettingId::Hud,
                         "Show HUD",
@@ -1203,8 +1204,12 @@ impl App {
                         text: format!("{}%", (self.volume * 100.0).round() as u32),
                     },
                 )
-                .shortcut("[ ]"),
-                Row::new(SettingId::Mute, "Mute", RowKind::Toggle(self.muted)).shortcut("M"),
+                .shortcut_when(
+                    self.key_free("BracketLeft") && self.key_free("BracketRight"),
+                    "[ ]",
+                ),
+                Row::new(SettingId::Mute, "Mute", RowKind::Toggle(self.muted))
+                    .shortcut_when(self.key_free("KeyM"), "M"),
                 Row::info("Fast forward", "Always silent"),
             ],
             3 => vec![
@@ -1266,9 +1271,9 @@ impl App {
                     "Wallpaper",
                     RowKind::Button("Choose...".to_string()),
                 )
-                .shortcut("W"),
+                .shortcut_when(self.key_free("KeyW"), "W"),
             ],
-            _ => {
+            settings_dialog::CONTROLS_TAB => {
                 let mut rows: Vec<Row> = controls::ACTIONS
                     .iter()
                     .enumerate()
@@ -1289,6 +1294,51 @@ impl App {
                     RowKind::Button("Reset to defaults".to_string()),
                 ));
                 rows
+            }
+            _ => {
+                let path = |chosen: &Option<PathBuf>, default: &str| match chosen {
+                    Some(path) => RowKind::Path {
+                        text: path.display().to_string(),
+                        chosen: true,
+                    },
+                    None => RowKind::Path {
+                        text: default.to_string(),
+                        chosen: false,
+                    },
+                };
+                let paths = &settings.paths;
+                let bios_default = if self.gba.use_bios {
+                    "Loaded"
+                } else {
+                    "Not set: games need it"
+                };
+                vec![
+                    Row::new(
+                        SettingId::BiosFile,
+                        "BIOS file",
+                        path(&paths.bios, bios_default),
+                    ),
+                    Row::new(
+                        SettingId::RomDir,
+                        "ROM folder",
+                        path(&paths.rom_dir, "roms, beside the app"),
+                    ),
+                    Row::new(
+                        SettingId::SaveDir,
+                        "Game saves",
+                        path(&paths.save_dir, "Beside each ROM"),
+                    ),
+                    Row::new(
+                        SettingId::StateDir,
+                        "Save states",
+                        path(&paths.state_dir, "Beside each ROM"),
+                    ),
+                    Row::new(
+                        SettingId::ScreenshotDir,
+                        "Screenshots",
+                        path(&paths.screenshot_dir, crate::paths::DEFAULT_SCREENSHOT_DIR),
+                    ),
+                ]
             }
         }
     }
@@ -1342,6 +1392,35 @@ impl App {
                     self.controls.clear(action);
                     self.save_controls();
                 }
+                return;
+            }
+            Edit::Press(SettingId::BiosFile) => {
+                self.choose_bios();
+                return;
+            }
+            Edit::Press(
+                id @ (SettingId::RomDir
+                | SettingId::SaveDir
+                | SettingId::StateDir
+                | SettingId::ScreenshotDir),
+            ) => {
+                let mut dialog = rfd::FileDialog::new();
+                if let Some(current) = self.path_setting(id).clone() {
+                    dialog = dialog.set_directory(current);
+                }
+                if let Some(folder) = dialog.pick_folder() {
+                    self.set_path_setting(id, Some(folder));
+                }
+                return;
+            }
+            Edit::Clear(
+                id @ (SettingId::BiosFile
+                | SettingId::RomDir
+                | SettingId::SaveDir
+                | SettingId::StateDir
+                | SettingId::ScreenshotDir),
+            ) => {
+                self.set_path_setting(id, None);
                 return;
             }
             Edit::Press(SettingId::ResetControls) => {
@@ -1412,6 +1491,8 @@ impl App {
             "Press a key or pad button. Esc cancels."
         } else if state.tab == settings_dialog::CONTROLS_TAB {
             "Enter rebinds  Del clears"
+        } else if state.tab == settings_dialog::PATHS_TAB {
+            "Enter changes  Del goes back to default"
         } else {
             "Changes apply right away"
         };
@@ -1420,6 +1501,88 @@ impl App {
             rows: self.settings_rows(state.tab),
             hint,
         })
+    }
+
+    /// The stored path behind a Paths row.
+    fn path_setting(&self, id: SettingId) -> &Option<PathBuf> {
+        let paths = &self.settings.get().paths;
+        match id {
+            SettingId::BiosFile => &paths.bios,
+            SettingId::RomDir => &paths.rom_dir,
+            SettingId::SaveDir => &paths.save_dir,
+            SettingId::StateDir => &paths.state_dir,
+            _ => &paths.screenshot_dir,
+        }
+    }
+
+    /// Store a Paths row's path, `None` for its default, and act on it.
+    fn set_path_setting(&mut self, id: SettingId, value: Option<PathBuf>) {
+        let paths = &mut self.settings.edit().paths;
+        let slot = match id {
+            SettingId::BiosFile => &mut paths.bios,
+            SettingId::RomDir => &mut paths.rom_dir,
+            SettingId::SaveDir => &mut paths.save_dir,
+            SettingId::StateDir => &mut paths.state_dir,
+            _ => &mut paths.screenshot_dir,
+        };
+        *slot = value;
+        match id {
+            SettingId::SaveDir => self.save_dir_changed(),
+            SettingId::BiosFile => self.set_status(
+                "BIOS choice cleared; ./gba_bios.bin is used from the next start",
+                ToastTone::Info,
+            ),
+            _ => {}
+        }
+    }
+
+    /// Pick a BIOS file, check it, and use it: now when no game runs, else
+    /// from the game's next reset.
+    fn choose_bios(&mut self) {
+        let mut dialog = rfd::FileDialog::new().add_filter("GBA BIOS", &["bin", "rom"]);
+        if let Some(dir) = self
+            .settings
+            .get()
+            .paths
+            .bios
+            .as_ref()
+            .and_then(|path| path.parent())
+        {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(path) = dialog.pick_file() else {
+            return;
+        };
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                eprintln!("Failed to read BIOS '{}': {err}", path.display());
+                self.set_status("Could not read that file", ToastTone::Warning);
+                return;
+            }
+        };
+        if let Err(why) = crate::paths::check_bios(&bytes) {
+            self.set_status(why, ToastTone::Warning);
+            return;
+        }
+        self.settings.edit().paths.bios = Some(path);
+        if self.rom_loaded {
+            self.pending_bios = Some(bytes);
+            self.set_status(
+                "BIOS set. Reset (Ctrl+R) to boot the game with it",
+                ToastTone::Success,
+            );
+        } else {
+            self.gba.load_bios(bytes);
+            self.set_status("BIOS loaded", ToastTone::Success);
+        }
+    }
+
+    /// Boot with a BIOS chosen while the game was running.
+    pub(crate) fn apply_pending_bios(&mut self) {
+        if let Some(bytes) = self.pending_bios.take() {
+            self.gba.load_bios(bytes);
+        }
     }
 
     /// Whether the key named `code` is free for a shortcut, that is, not

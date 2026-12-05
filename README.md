@@ -30,7 +30,8 @@ experiments with a hybrid visual/RAM network, see [Local AI training](docs/local
 
 - Rust (stable)
 - A GBA ROM (`.gba` or `.bin`)
-- **The original GBA BIOS**, dumped from your own console, at `./gba_bios.bin`
+- **The original GBA BIOS**, dumped from your own console: at `./gba_bios.bin`,
+  or anywhere you choose in the desktop app's **Settings → Paths**
 
 As with most GBA emulators, the real BIOS is needed for games to run as they
 do on hardware. It cannot be distributed, so this repository does not include
@@ -65,10 +66,18 @@ The browser player and add-on tools run from a local server; see [Web](#web).
 
 Startup behavior:
 
-- If `gba_bios.bin` exists in the repo root, it is loaded automatically. If it
-  does not, the console, the home screen and the browser player all say so.
-- If exactly one ROM exists in `./roms/`, it is loaded automatically.
-- Otherwise, launch the app and press `O` to pick a ROM.
+- The BIOS comes from `--bios`, else the file chosen in Settings → Paths, else
+  `./gba_bios.bin`. If none is found, the console, the home screen and the
+  browser player all say so. A BIOS chosen while a game runs is used from the
+  game's next reset.
+- If exactly one ROM exists in the ROM folder (`./roms/` unless one is chosen
+  in Settings → Paths), it is loaded automatically. `O` opens the picker there.
+- Game saves and save states sit beside each ROM unless a folder is chosen for
+  them. After you choose one, a game whose save is still beside the ROM loads
+  that save, and its next save goes to the new folder.
+
+The browser player keeps its own paths: the server's `--roms` and `--bios`
+flags (see [docs/WEB.md](docs/WEB.md)), with saves in the browser.
 
 ## Interface
 
