@@ -185,9 +185,29 @@ The browser check above also visits the start and add-on pages at widths from
 
 ## Controls
 
+The desktop app and the browser player start with the same bindings, and both
+can be changed: in **Settings → Controls** on the desktop (`Ctrl+,`), and in the
+controls panel on `/play`.
+
+| GBA | Keys | Gamepad |
+| --- | --- | --- |
+| D-pad | Arrow keys | D-pad or left stick |
+| A | `Z`, `J` | right face button |
+| B | `X`, `K` | bottom face button |
+| L / R | `A`, `Q` / `S`, `W` | left / right bumper |
+| Start | `Enter` | Start |
+| Select | `Right Shift`, `Left Shift`, `Backspace` | Select |
+| Fast forward (hold) | `Space` | right trigger |
+
+Face buttons go by position, as on a GBA: A sits to the right of B. A key bound
+to the game only reaches the game, so the single-key shortcuts below work only
+on keys the game does not use (with the defaults, `W` presses R and does not
+open the wallpaper picker; use the Dashboard menu). `Esc`, the F-keys, `Ctrl`
+and `Alt` can't be bound.
+
 - `Esc`: open the pause menu / resume gameplay
   The pause menu (Resume, Save state, Load state, Open ROM, Reset, Settings, Quit) takes the arrow keys and `Enter`, or the mouse. `Esc` pauses from any view; the dashboard docks and hides with `F6` and `F3`.
-- `Tab`: hold for temporary 4x fast-forward
+- `Tab`: also holds 4x fast-forward, unless it is bound to the game
 - `1` / `2` / `4`: 1x / 2x / 4x speed (`3` still works as a legacy alias for 4x)
   Fast-forward keeps frame pacing stable and mutes output audio intentionally.
 - `M`: mute

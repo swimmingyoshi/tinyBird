@@ -169,6 +169,10 @@ pub struct Settings {
     pub paths: PathSettings,
     /// Most recently opened first.
     pub recent_roms: Vec<PathBuf>,
+    /// Key and gamepad bindings, in the web player's `tinybird:controls`
+    /// shape. Kept as raw JSON and read by `controls::Controls::from_json`,
+    /// so a damaged entry costs only that binding, not the whole file.
+    pub controls: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Settings {

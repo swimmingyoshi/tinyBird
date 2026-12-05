@@ -1,4 +1,4 @@
-﻿//! The classic application shell: menu bar, status bar, and command dispatch.
+//! The classic application shell: menu bar, status bar, and command dispatch.
 //!
 //! This is the conventional emulator frame that sits *around* the stream
 //! dashboard rather than replacing it. Every feature reachable by a function
@@ -11,6 +11,7 @@
 
 use std::path::PathBuf;
 
+use crate::overlay::ToastTone;
 use crate::settings::SAVE_STATE_SLOTS;
 use crate::ui::input::{MouseButton as UiMouseButton, UiInput, UiKey};
 use crate::ui::menubar::{self, Menu, MenuBarState, MenuEntry, UiCommand};
@@ -20,7 +21,7 @@ use crate::ui::widget::Ui;
 use crate::ui::{
     Align, Canvas, ChromeMode, Rect, CHROME_REVEAL_BAND, MENU_BAR_HEIGHT, STATUS_BAR_HEIGHT,
 };
-use crate::{overlay, App, SaveStateLoadResult};
+use crate::{controls, overlay, App, SaveStateLoadResult};
 
 /// Speed multipliers offered in `Emulation > Speed`.
 const SPEED_CHOICES: [u32; 3] = [1, 2, 4];
@@ -259,12 +260,15 @@ impl App {
                 .shortcut("Esc")
                 .enabled(self.rom_loaded),
                 MenuEntry::action("Reset", UiCommand::Reset)
-                    .shortcut("R")
+                    .shortcut_when(self.key_free("KeyR"), "R")
                     .enabled(self.rom_loaded),
                 MenuEntry::separator(),
                 MenuEntry::submenu("Speed", speed_entries),
                 MenuEntry::action("Fast Forward (hold)", UiCommand::SetSpeed(4))
-                    .shortcut("Tab")
+                    .shortcut_when(
+                        self.fast_forward_hint().is_some(),
+                        self.fast_forward_hint().unwrap_or_default(),
+                    )
                     .enabled(self.rom_loaded),
             ],
         )
@@ -292,7 +296,7 @@ impl App {
                     .checked(video.integer_scaling),
                 MenuEntry::separator(),
                 MenuEntry::action("LCD Color Correction", UiCommand::ToggleColorCorrection)
-                    .shortcut("C")
+                    .shortcut_when(self.key_free("KeyC"), "C")
                     .checked(self.color_correction),
                 MenuEntry::action("Show HUD", UiCommand::ToggleHud)
                     .shortcut("F1")
@@ -317,11 +321,13 @@ impl App {
             "Audio",
             vec![
                 MenuEntry::action("Mute", UiCommand::ToggleMute)
-                    .shortcut("M")
+                    .shortcut_when(self.key_free("KeyM"), "M")
                     .checked(self.muted),
                 MenuEntry::separator(),
-                MenuEntry::action("Volume Up", UiCommand::VolumeUp).shortcut("]"),
-                MenuEntry::action("Volume Down", UiCommand::VolumeDown).shortcut("["),
+                MenuEntry::action("Volume Up", UiCommand::VolumeUp)
+                    .shortcut_when(self.key_free("BracketRight"), "]"),
+                MenuEntry::action("Volume Down", UiCommand::VolumeDown)
+                    .shortcut_when(self.key_free("BracketLeft"), "["),
                 MenuEntry::submenu("Volume", volume_entries),
             ],
         )
@@ -379,7 +385,8 @@ impl App {
                 MenuEntry::submenu("Game Size", size_entries),
                 MenuEntry::submenu("Side Panel Width", side_entries),
                 MenuEntry::submenu("Theme", theme_entries),
-                MenuEntry::action("Choose Wallpaper...", UiCommand::ChooseWallpaper).shortcut("W"),
+                MenuEntry::action("Choose Wallpaper...", UiCommand::ChooseWallpaper)
+                    .shortcut_when(self.key_free("KeyW"), "W"),
                 MenuEntry::separator(),
                 MenuEntry::action("Export Snapshot JSON", UiCommand::ToggleSnapshotExport)
                     .checked(self.settings.get().dashboard.export_snapshot),
@@ -649,10 +656,19 @@ impl App {
             }
 
             // --- Help ---
-            UiCommand::ShowControls => self.set_status(
-                "Arrows move, Z/X = A/B, A/S = L/R, Enter = Start, Space = Select",
-                overlay::ToastTone::Info,
-            ),
+            // The live bindings, where they can also be changed.
+            UiCommand::ShowControls => {
+                self.open_settings();
+                let tab = settings_dialog::CONTROLS_TAB;
+                if let Some(state) = self.settings_dialog.as_mut() {
+                    state.tab = tab;
+                    state.focus = None;
+                }
+                let rows = self.settings_rows(tab);
+                if let Some(state) = self.settings_dialog.as_mut() {
+                    settings_dialog::settle_focus(state, &rows);
+                }
+            }
             UiCommand::ShowAbout => self.set_status(
                 concat!("tinyBird ", env!("CARGO_PKG_VERSION"), " - GBA emulator"),
                 overlay::ToastTone::Info,
@@ -1069,6 +1085,7 @@ impl App {
 
     fn close_settings(&mut self) {
         self.settings_dialog = None;
+        self.binding_capture = None;
         self.request_redraw();
     }
 
@@ -1252,11 +1269,25 @@ impl App {
                 .shortcut("W"),
             ],
             _ => {
-                let mut rows: Vec<Row> = crate::input_map::KEYBOARD_CONTROLS
+                let mut rows: Vec<Row> = controls::ACTIONS
                     .iter()
-                    .map(|(button, keys, _)| Row::info(button, *keys))
+                    .enumerate()
+                    .map(|(index, &action)| {
+                        Row::new(
+                            SettingId::Binding(index as u8),
+                            action.label(),
+                            RowKind::Binding {
+                                text: self.controls.describe(action),
+                                listening: self.binding_capture == Some(action),
+                            },
+                        )
+                    })
                     .collect();
-                rows.push(Row::info("Gamepad", "Works when plugged in"));
+                rows.push(Row::new(
+                    SettingId::ResetControls,
+                    "Keys and pad",
+                    RowKind::Button("Reset to defaults".to_string()),
+                ));
                 rows
             }
         }
@@ -1298,7 +1329,27 @@ impl App {
     /// Apply one change. Where a menu command does the same thing, use it, so
     /// the dialog and the menus cannot disagree about what a setting does.
     fn apply_settings_edit(&mut self, edit: Edit) {
+        // Anything else done while a binding waits for its key cancels the wait.
+        self.binding_capture = None;
         let command = match edit {
+            Edit::Press(SettingId::Binding(index)) => {
+                self.binding_capture = controls::ACTIONS.get(index as usize).copied();
+                self.release_all_buttons();
+                return;
+            }
+            Edit::Clear(SettingId::Binding(index)) => {
+                if let Some(&action) = controls::ACTIONS.get(index as usize) {
+                    self.controls.clear(action);
+                    self.save_controls();
+                }
+                return;
+            }
+            Edit::Press(SettingId::ResetControls) => {
+                self.controls.reset();
+                self.save_controls();
+                self.set_status("Controls reset to the defaults", ToastTone::Info);
+                return;
+            }
             Edit::Choose(SettingId::MenuBar, i) => {
                 UiCommand::SetChromeMode(ChromeMode::ALL[i % ChromeMode::ALL.len()])
             }
@@ -1357,10 +1408,39 @@ impl App {
     /// Snapshot what the dialog needs to draw, or `None` when it is closed.
     pub(crate) fn build_settings_frame(&self) -> Option<SettingsFrameData> {
         let state = self.settings_dialog?;
+        let hint = if self.binding_capture.is_some() {
+            "Press a key or pad button. Esc cancels."
+        } else if state.tab == settings_dialog::CONTROLS_TAB {
+            "Enter rebinds  Del clears"
+        } else {
+            "Changes apply right away"
+        };
         Some(SettingsFrameData {
             palette: *theme::palette(self.dashboard_theme),
             rows: self.settings_rows(state.tab),
+            hint,
         })
+    }
+
+    /// Whether the key named `code` is free for a shortcut, that is, not
+    /// bound to the game. A bound key only ever reaches the game.
+    pub(crate) fn key_free(&self, code: &str) -> bool {
+        self.controls.action_for_key(code).is_none()
+    }
+
+    /// What to show beside "Fast Forward (hold)": its first key, or Tab,
+    /// which holds fast forward whenever the game does not use it.
+    fn fast_forward_hint(&self) -> Option<String> {
+        let binding = self.controls.binding(controls::Action::FastForward);
+        match binding.keys.first() {
+            Some(key) => Some(controls::key_label(key)),
+            None => self.key_free("Tab").then(|| "Tab".to_string()),
+        }
+    }
+
+    /// Write the bindings into the settings file.
+    pub(crate) fn save_controls(&mut self) {
+        self.settings.edit().controls = self.controls.to_json();
     }
 
     /// Pause when the window goes to the background, if asked to, and resume
@@ -1397,6 +1477,7 @@ fn shorten_path(path: &str, max_chars: usize) -> String {
 pub(crate) struct SettingsFrameData {
     palette: Palette,
     rows: Vec<Row>,
+    hint: &'static str,
 }
 
 impl SettingsFrameData {
@@ -1408,6 +1489,7 @@ impl SettingsFrameData {
         SettingsFrame {
             palette: &self.palette,
             rows: &self.rows,
+            hint: self.hint,
             input,
             state,
         }
@@ -1417,6 +1499,7 @@ impl SettingsFrameData {
 pub(crate) struct SettingsFrame<'a> {
     palette: &'a Palette,
     rows: &'a [Row],
+    hint: &'a str,
     input: &'a UiInput,
     state: &'a mut DialogState,
 }
@@ -1430,7 +1513,7 @@ pub(crate) fn draw_settings(
 ) -> Option<Outcome> {
     let mut canvas = Canvas::new(buffer, win_w, win_h);
     let mut ui = Ui::new(&mut canvas, frame.input, frame.palette);
-    settings_dialog::draw(&mut ui, frame.state, frame.rows)
+    settings_dialog::draw(&mut ui, frame.state, frame.rows, frame.hint)
 }
 
 /// Owned chrome data for one frame, produced by [`App::build_chrome_frame`].
