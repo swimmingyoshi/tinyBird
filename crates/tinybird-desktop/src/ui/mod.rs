@@ -23,6 +23,7 @@ pub mod canvas;
 pub mod font;
 pub mod input;
 pub mod menubar;
+pub mod settings_dialog;
 pub mod theme;
 pub mod widget;
 

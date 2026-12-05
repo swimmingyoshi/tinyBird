@@ -40,12 +40,13 @@ pub struct PauseScreen<'a> {
 
 /// The pause menu's rows, each with the key that does the same thing
 /// anywhere. The caller maps a row index to its command.
-pub const PAUSE_ITEMS: [(&str, &str); 6] = [
+pub const PAUSE_ITEMS: [(&str, &str); 7] = [
     ("Resume", "Esc"),
     ("Save state...", "F5"),
     ("Load state...", "F8"),
     ("Open ROM...", "O"),
     ("Reset", "R"),
+    ("Settings...", "Ctrl+,"),
     ("Quit tinyBird", ""),
 ];
 

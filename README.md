@@ -94,6 +94,12 @@ Hide the shell with `Tools > Menu Bar`:
 
 ### Settings
 
+`Ctrl+,`, `Tools > Settings...`, or `Settings...` in the pause menu opens the
+Settings screen: General, Video, Audio, Dashboard, and a Controls tab listing
+the keyboard layout. Changes apply as you make them. It is keyboard-driven
+too: `Tab` changes tab, the arrows move and change values, `Space` toggles,
+`Esc` closes.
+
 Preferences are stored as JSON and reloaded at startup:
 
 - Windows: `%APPDATA%\tinyBird\settings.json`
@@ -180,7 +186,7 @@ The browser check above also visits the start and add-on pages at widths from
 ## Controls
 
 - `Esc`: open the pause menu / resume gameplay
-  The pause menu (Resume, Save state, Load state, Open ROM, Reset, Quit) takes the arrow keys and `Enter`, or the mouse. `Esc` pauses from any view; the dashboard docks and hides with `F6` and `F3`.
+  The pause menu (Resume, Save state, Load state, Open ROM, Reset, Settings, Quit) takes the arrow keys and `Enter`, or the mouse. `Esc` pauses from any view; the dashboard docks and hides with `F6` and `F3`.
 - `Tab`: hold for temporary 4x fast-forward
 - `1` / `2` / `4`: 1x / 2x / 4x speed (`3` still works as a legacy alias for 4x)
   Fast-forward keeps frame pacing stable and mutes output audio intentionally.
