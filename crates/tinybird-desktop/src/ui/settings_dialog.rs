@@ -14,10 +14,20 @@ use super::input::UiKey;
 use super::widget::{self, Ui, CONTROL_PAD_X, TEXT_SCALE};
 
 /// Tab names, in order.
-pub const TABS: [&str; 5] = ["General", "Video", "Audio", "Dashboard", "Controls"];
+pub const TABS: [&str; 6] = [
+    "General",
+    "Video",
+    "Audio",
+    "Dashboard",
+    "Controls",
+    "Paths",
+];
 
 /// The index of the Controls tab.
 pub const CONTROLS_TAB: usize = 4;
+
+/// The index of the Paths tab.
+pub const PATHS_TAB: usize = 5;
 
 /// The most rows any tab has. The dialog is sized for this so it does not
 /// change height when switching tabs. Controls has the most: eleven actions
@@ -58,6 +68,11 @@ pub enum SettingId {
     /// The binding for `controls::ACTIONS[n]`.
     Binding(u8),
     ResetControls,
+    BiosFile,
+    RomDir,
+    SaveDir,
+    StateDir,
+    ScreenshotDir,
 }
 
 /// What a row shows and how it can be changed.
@@ -81,6 +96,12 @@ pub enum RowKind {
     Binding {
         text: String,
         listening: bool,
+    },
+    /// A file or folder. Pressing the row picks another; `chosen` is false
+    /// while the default is in use, and the text then says what that is.
+    Path {
+        text: String,
+        chosen: bool,
     },
 }
 
@@ -380,8 +401,36 @@ fn draw_row(ui: &mut Ui<'_, '_>, rect: Rect, row: &Row, focused: bool) -> Option
                 .text_in(control, Align::Left, shown, TEXT_SCALE, colour);
             ui.input.clicked(rect).then_some(Edit::Press(id))
         }
+        RowKind::Path { text, chosen } => {
+            let change_w = text_width("Change...", TEXT_SCALE) + CONTROL_PAD_X * 2;
+            let button = Rect::new(control.right() - change_w, control.y, change_w, control.h);
+            let shown = Rect::from_corners(control.x, control.y, button.x - 6, control.bottom());
+            let colour = if *chosen {
+                ui.palette.ink
+            } else {
+                ui.palette.ink_muted
+            };
+            let text = fit_from_the_end(text, shown.w);
+            ui.canvas
+                .text_in(shown, Align::Left, &text, TEXT_SCALE, colour);
+            let pressed = widget::button(ui, button, "Change...", enabled);
+            (pressed || ui.input.clicked(shown)).then_some(Edit::Press(id))
+        }
         RowKind::Info(_) => None,
     }
+}
+
+/// `text` cut to `width` pixels by dropping its start: the end of a path is
+/// the part that names the file or folder.
+fn fit_from_the_end(text: &str, width: i32) -> String {
+    if text_width(text, TEXT_SCALE) <= width {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    (1..chars.len())
+        .map(|skip| format!("...{}", chars[skip..].iter().collect::<String>()))
+        .find(|cut| text_width(cut, TEXT_SCALE) <= width)
+        .unwrap_or_default()
 }
 
 /// `< value >`: the arrows step back and forward, the middle steps forward.
@@ -464,9 +513,10 @@ pub fn handle_key(state: &mut DialogState, rows: &[Row], key: UiKey) -> Option<O
             let forward = key != UiKey::Left;
             let edit = match (&row.kind, key) {
                 (RowKind::Toggle(_), UiKey::Enter | UiKey::Space) => Edit::Toggle(id),
-                (RowKind::Button(_) | RowKind::Binding { .. }, UiKey::Enter | UiKey::Space) => {
-                    Edit::Press(id)
-                }
+                (
+                    RowKind::Button(_) | RowKind::Binding { .. } | RowKind::Path { .. },
+                    UiKey::Enter | UiKey::Space,
+                ) => Edit::Press(id),
                 (RowKind::Choice { options, selected }, _) if !options.is_empty() => {
                     let count = options.len();
                     let next = if forward {
@@ -486,7 +536,8 @@ pub fn handle_key(state: &mut DialogState, rows: &[Row], key: UiKey) -> Option<O
         }
         UiKey::Delete | UiKey::Backspace => {
             let row = state.focus.and_then(|index| rows.get(index))?;
-            if let (Some(id), RowKind::Binding { .. }) = (row.id, &row.kind) {
+            if let (Some(id), RowKind::Binding { .. } | RowKind::Path { .. }) = (row.id, &row.kind)
+            {
                 return Some(Outcome::Edit(Edit::Clear(id)));
             }
         }
@@ -668,6 +719,46 @@ mod tests {
             None,
             "a button row has nothing to clear"
         );
+    }
+
+    #[test]
+    fn a_path_row_picks_on_enter_or_click_and_resets_on_delete() {
+        let rows = vec![Row::new(
+            SettingId::SaveDir,
+            "Saves",
+            RowKind::Path {
+                text: "Beside each ROM".into(),
+                chosen: false,
+            },
+        )];
+        let mut state = DialogState {
+            tab: PATHS_TAB,
+            focus: Some(0),
+        };
+        assert_eq!(
+            handle_key(&mut state, &rows, UiKey::Enter),
+            Some(Outcome::Edit(Edit::Press(SettingId::SaveDir)))
+        );
+        assert_eq!(
+            handle_key(&mut state, &rows, UiKey::Delete),
+            Some(Outcome::Edit(Edit::Clear(SettingId::SaveDir)))
+        );
+        let control = control_rect(row_rect(&layout(WINDOW), 0));
+        let change = Rect::new(control.right() - 10, control.y, 10, control.h);
+        assert_eq!(
+            click(&rows, &mut DialogState::default(), change),
+            Some(Outcome::Edit(Edit::Press(SettingId::SaveDir)))
+        );
+    }
+
+    #[test]
+    fn long_paths_lose_their_start_to_fit() {
+        let path = "C:/Users/someone/Documents/Games/GBA/saves";
+        let width = text_width("...Games/GBA/saves", TEXT_SCALE);
+        let cut = fit_from_the_end(path, width);
+        assert!(text_width(&cut, TEXT_SCALE) <= width);
+        assert!(cut.starts_with("...") && cut.ends_with("saves"), "{cut}");
+        assert_eq!(fit_from_the_end("short", 500), "short");
     }
 
     #[test]

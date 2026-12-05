@@ -3455,7 +3455,7 @@ pub fn draw_home_screen(buf: &mut [u32], buf_w: usize, buf_h: usize, screen: Hom
     let bios_text = if screen.bios_loaded {
         "BIOS: detected"
     } else {
-        "No BIOS: add gba_bios.bin"
+        "No BIOS: Settings > Paths"
     };
     let bios_color = if screen.bios_loaded { accent_2 } else { accent };
     draw_text_centered(

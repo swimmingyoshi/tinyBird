@@ -6,6 +6,7 @@ mod audio;
 mod controls;
 mod input_map;
 mod overlay;
+mod paths;
 mod pokemon_assets;
 mod settings;
 mod shell;
@@ -161,11 +162,6 @@ fn discover_rom_candidates(dir: &Path) -> Vec<PathBuf> {
     candidates
 }
 
-fn default_bios_path() -> Option<PathBuf> {
-    let path = PathBuf::from("gba_bios.bin");
-    path.is_file().then_some(path)
-}
-
 enum SaveStateLoadResult {
     Loaded,
     Missing,
@@ -266,6 +262,9 @@ struct App {
     fast_forward_keys: std::collections::HashSet<String>,
     /// Whether a pad button is holding fast forward.
     fast_forward_pad: bool,
+    /// A BIOS chosen while a game runs, kept for its next reset: switching
+    /// BIOS under a running game would leave it half on the old one.
+    pending_bios: Option<Vec<u8>>,
     /// Set when losing focus paused the game, so regaining it resumes only
     /// what it paused and never a game the player paused themselves.
     paused_by_focus: bool,
@@ -296,17 +295,21 @@ impl App {
         if let Some(bios_data) = bios {
             gba.load_bios(bios_data);
         }
+        let mut settings = SettingsStore::load();
+        let save_dir = settings.get().paths.save_dir.clone();
+        let state_dir = settings.get().paths.state_dir.clone();
         let (rom_loaded, rom_path, rom_title, save_path, state_path) =
             if let Some((path, rom_data)) = rom {
                 gba.load_rom(rom_data);
                 let title = Self::rom_title_from_path(&path);
-                let save_path = Some(Self::save_path_for_rom(&path));
-                let state_path = Some(Self::state_path_for_rom_slot(&path, 1));
-                if let Some(save_path) = &save_path {
-                    if let Ok(save_data) = fs::read(save_path) {
-                        gba.load_save_data(&save_data);
-                    }
+                let save_path = paths::save_file(&path, save_dir.as_deref());
+                let read_from = paths::readable(save_path.clone(), paths::save_file(&path, None));
+                let state_path = Some(paths::state_file(&path, 1, state_dir.as_deref()));
+                if let Ok(save_data) = fs::read(&read_from) {
+                    println!("Loaded save: {}", read_from.display());
+                    gba.load_save_data(&save_data);
                 }
+                let save_path = Some(save_path);
                 (true, Some(path), Some(title), save_path, state_path)
             } else {
                 (false, None, None, None, None)
@@ -318,7 +321,6 @@ impl App {
         };
         let mut pokemon_sprites = pokemon_assets::PokemonSpriteStore::new();
         pokemon_sprites.queue_snapshot(&addon_snapshot);
-        let mut settings = SettingsStore::load();
         // An auto-loaded ROM belongs in the recent list too, otherwise the
         // most-played game is the one entry that never appears there.
         if let Some(path) = rom_path.as_ref() {
@@ -389,6 +391,7 @@ impl App {
             binding_capture: None,
             fast_forward_keys: std::collections::HashSet::new(),
             fast_forward_pad: false,
+            pending_bios: None,
             paused_by_focus: false,
             fullscreen: video.fullscreen,
             hovered_file: None,
@@ -757,7 +760,7 @@ impl App {
     }
 
     fn save_state_slot_exists(&self, slot: u8) -> bool {
-        self.state_path_for_slot(slot)
+        self.state_read_path_for_slot(slot)
             .is_some_and(|path| path.is_file())
     }
 
@@ -979,26 +982,37 @@ impl App {
             .unwrap_or_else(|| "Unknown".to_string())
     }
 
-    fn save_path_for_rom(path: &Path) -> PathBuf {
-        path.with_extension("sav")
+    /// Where the running game's cartridge save is written.
+    fn save_path_for_rom(&self, rom: &Path) -> PathBuf {
+        paths::save_file(rom, self.settings.get().paths.save_dir.as_deref())
     }
 
-    fn state_path_for_rom_slot(path: &Path, slot: u8) -> PathBuf {
-        if slot <= 1 {
-            return path.with_extension("state");
-        }
-
-        let file_stem = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or("savestate");
-        path.with_file_name(format!("{file_stem}.slot{slot}.state"))
-    }
-
+    /// Where save-state `slot` of the running game is written.
     fn state_path_for_slot(&self, slot: u8) -> Option<PathBuf> {
+        let dir = self.settings.get().paths.state_dir.as_deref();
         self.rom_path
             .as_deref()
-            .map(|path| Self::state_path_for_rom_slot(path, slot))
+            .map(|rom| paths::state_file(rom, slot, dir))
+    }
+
+    /// Where save-state `slot` is read from: the state folder, or beside the
+    /// ROM for a state made before that folder was chosen.
+    fn state_read_path_for_slot(&self, slot: u8) -> Option<PathBuf> {
+        let rom = self.rom_path.as_deref()?;
+        Some(paths::readable(
+            self.state_path_for_slot(slot)?,
+            paths::state_file(rom, slot, None),
+        ))
+    }
+
+    /// The save folder changed: write the running game's save to the new
+    /// place from now on, and put it there straight away.
+    pub(crate) fn save_dir_changed(&mut self) {
+        let Some(rom) = self.rom_path.clone() else {
+            return;
+        };
+        self.save_path = Some(self.save_path_for_rom(&rom));
+        self.flush_battery_save(true);
     }
 
     fn write_save_state_slot(&mut self, slot: u8) {
@@ -1011,28 +1025,30 @@ impl App {
         self.save_state_slot = slot;
 
         match self.gba.save_state_bytes() {
-            Ok(bytes) => match fs::write(&state_path, bytes) {
-                Ok(()) => {
-                    self.loaded_save_state_slot = Some(self.gba.clone());
-                    println!(
-                        "Save state slot {} written to {}",
-                        slot,
-                        state_path.display()
-                    );
-                    self.set_status(format!("Saved slot {slot}"), overlay::ToastTone::Success);
+            Ok(bytes) => {
+                match paths::make_parent(&state_path).and_then(|()| fs::write(&state_path, bytes)) {
+                    Ok(()) => {
+                        self.loaded_save_state_slot = Some(self.gba.clone());
+                        println!(
+                            "Save state slot {} written to {}",
+                            slot,
+                            state_path.display()
+                        );
+                        self.set_status(format!("Saved slot {slot}"), overlay::ToastTone::Success);
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "Failed to write savestate '{}': {}",
+                            state_path.display(),
+                            err
+                        );
+                        self.set_status(
+                            format!("Failed to write slot {slot}"),
+                            overlay::ToastTone::Warning,
+                        );
+                    }
                 }
-                Err(err) => {
-                    eprintln!(
-                        "Failed to write savestate '{}': {}",
-                        state_path.display(),
-                        err
-                    );
-                    self.set_status(
-                        format!("Failed to write slot {slot}"),
-                        overlay::ToastTone::Warning,
-                    );
-                }
-            },
+            }
             Err(err) => {
                 eprintln!("Failed to serialize savestate: {}", err);
                 self.set_status(
@@ -1044,7 +1060,7 @@ impl App {
     }
 
     fn try_load_save_state_slot(&mut self, slot: u8) -> SaveStateLoadResult {
-        let Some(state_path) = self.state_path_for_slot(slot) else {
+        let Some(state_path) = self.state_read_path_for_slot(slot) else {
             return SaveStateLoadResult::Missing;
         };
         self.state_path = Some(state_path.clone());
@@ -1093,7 +1109,7 @@ impl App {
             return;
         }
 
-        match fs::write(save_path, &save_data) {
+        match paths::make_parent(save_path).and_then(|()| fs::write(save_path, &save_data)) {
             Ok(()) => {
                 self.cart_save_dirty = false;
                 self.last_save_flush = Instant::now();
@@ -1119,11 +1135,17 @@ impl App {
 
         println!("Loading ROM: {}", path.display());
         let name = Self::rom_title_from_path(&path);
-        let save_path = Self::save_path_for_rom(&path);
-        let state_path = Self::state_path_for_rom_slot(&path, 1);
-        let save_data = fs::read(&save_path).ok();
+        let save_path = self.save_path_for_rom(&path);
+        let state_path =
+            paths::state_file(&path, 1, self.settings.get().paths.state_dir.as_deref());
+        let read_from = paths::readable(save_path.clone(), paths::save_file(&path, None));
+        let save_data = fs::read(&read_from).ok();
+        if save_data.is_some() {
+            println!("Loaded save: {}", read_from.display());
+        }
         let loaded_save = save_data.is_some();
 
+        self.apply_pending_bios();
         self.gba.load_rom(rom_data);
         if let Some(save_data) = &save_data {
             self.gba.load_save_data(save_data);
@@ -2197,6 +2219,7 @@ impl App {
                     }
                 }
                 Key::Character(c) if c.as_str() == "r" || c.as_str() == "R" => {
+                    self.apply_pending_bios();
                     self.gba.reset();
                     self.clear_audio_output();
                     self.reset_timing_state();
@@ -2215,10 +2238,11 @@ impl App {
     }
 
     fn open_rom(&mut self) {
-        if let Some(path) = rfd::FileDialog::new()
-            .add_filter("GBA ROMs", &["gba", "bin"])
-            .pick_file()
-        {
+        let mut dialog = rfd::FileDialog::new().add_filter("GBA ROMs", &["gba", "bin"]);
+        if let Some(dir) = self.settings.get().paths.rom_dir.as_ref() {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(path) = dialog.pick_file() {
             self.load_rom_from_path(path);
         }
     }
@@ -2458,8 +2482,14 @@ fn main() {
         }
     }
 
+    // Only the folders: the rest of the settings load with the window.
+    let chosen = settings::Settings::load().paths;
+    let rom_dir = chosen
+        .rom_dir
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(paths::DEFAULT_ROM_DIR));
     let rom_path = rom_path.or_else(|| {
-        let candidates = discover_rom_candidates(Path::new("roms"));
+        let candidates = discover_rom_candidates(&rom_dir);
         match candidates.as_slice() {
             [path] => {
                 println!("Auto-loading ROM: {}", path.display());
@@ -2468,14 +2498,15 @@ fn main() {
             [] => None,
             _ => {
                 println!(
-                    "Found {} ROMs in roms/; pass a ROM path or press 'O' after launch.",
-                    candidates.len()
+                    "Found {} ROMs in {}; pass a ROM path or press 'O' after launch.",
+                    candidates.len(),
+                    rom_dir.display()
                 );
                 None
             }
         }
     });
-    let bios_path = bios_path.or_else(default_bios_path);
+    let bios_path = paths::bios_file(bios_path, chosen.bios.as_deref());
 
     let bios = if let Some(path) = bios_path.as_ref() {
         match fs::read(path) {
@@ -2494,8 +2525,9 @@ fn main() {
     if bios.is_none() {
         eprintln!("No GBA BIOS loaded. Like most GBA emulators, tinyBird needs the original");
         eprintln!("BIOS, dumped from your own console, for games to run as on hardware.");
-        eprintln!("Put it at ./gba_bios.bin or pass --bios <path>. Built-in stand-ins are");
-        eprintln!("in use for now; expect graphical glitches and some games not working.");
+        eprintln!("Choose it in Settings > Paths, put it at ./gba_bios.bin, or pass");
+        eprintln!("--bios <path>. Built-in stand-ins are in use for now; expect graphical");
+        eprintln!("glitches and some games not working.");
     }
 
     let rom = if let Some(path) = rom_path.as_ref() {
@@ -2513,7 +2545,10 @@ fn main() {
         println!("tinyBird - GBA Emulator");
         println!("Usage: tinybird [--bios gba_bios.bin] [--state file.state] [rom.gba]");
         println!("Press 'O' to open a ROM file");
-        println!("If exactly one ROM is in ./roms/, it will be loaded automatically");
+        println!(
+            "If exactly one ROM is in {}, it will be loaded automatically",
+            rom_dir.display()
+        );
         None
     };
 

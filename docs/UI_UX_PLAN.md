@@ -237,8 +237,9 @@ Each is independently shippable and leaves `cargo check` green.
    `ui/settings_dialog.rs`: rows built from live state each frame, changes
    applied through the menu commands, no OK/Cancel. **Rebinding done** in the
    Controls tab (`controls.rs`, same defaults and JSON as the web player).
-   Still open: the modal stack and the Paths tab (`settings.paths` is stored
-   but nothing reads it yet).
+   **Paths done** (`paths.rs`): BIOS file and the ROM, save, state and
+   screenshot folders, reads falling back to beside the ROM. Still open: the
+   modal stack.
 8. ~~**Single-path composition**~~ — **done.** `blit_game` +
    `compose_layers`, called once. `game_dest_rect` is pure and tested.
 9. **Retire the duplicated primitives in `overlay.rs`** — port its draw
