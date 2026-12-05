@@ -3,6 +3,7 @@
 mod addon_export;
 mod addon_manifests;
 mod audio;
+mod controls;
 mod input_map;
 mod overlay;
 mod pokemon_assets;
@@ -26,7 +27,7 @@ use winit::event::{
     ElementState, KeyEvent, MouseButton as WinitMouseButton, MouseScrollDelta, WindowEvent,
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, NamedKey, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{Fullscreen, Window};
 
 use tinybird_core::ppu::render::Pixel;
@@ -256,6 +257,15 @@ struct App {
     theme_menu_selected: Option<u8>,
     /// The Settings dialog, when it is open.
     settings_dialog: Option<ui::settings_dialog::DialogState>,
+    /// Which key or pad button drives which GBA button; mirrored into
+    /// `settings.controls` on every change.
+    controls: controls::Controls,
+    /// The action waiting for its next key or pad button, in Settings.
+    binding_capture: Option<controls::Action>,
+    /// Keys currently holding fast forward, by name ("Tab" included).
+    fast_forward_keys: std::collections::HashSet<String>,
+    /// Whether a pad button is holding fast forward.
+    fast_forward_pad: bool,
     /// Set when losing focus paused the game, so regaining it resumes only
     /// what it paused and never a game the player paused themselves.
     paused_by_focus: bool,
@@ -375,6 +385,10 @@ impl App {
             pause_selected: 0,
             theme_menu_selected: None,
             settings_dialog: None,
+            controls: controls::Controls::from_json(&settings.get().controls),
+            binding_capture: None,
+            fast_forward_keys: std::collections::HashSet::new(),
+            fast_forward_pad: false,
             paused_by_focus: false,
             fullscreen: video.fullscreen,
             hovered_file: None,
@@ -1289,10 +1303,12 @@ impl App {
         let dialog_open = self.settings_dialog.is_some();
         let integer_scaling = self.settings.get().video.integer_scaling;
 
+        let home_keys = self.controls.home_hint();
         if !self.rom_loaded {
             let home = overlay::HomeScreen {
                 bios_loaded: self.gba.use_bios,
                 hovered_file: hovered_file.as_deref(),
+                keys: &home_keys,
             };
             let toast = toast.as_ref().map(|(text, tone)| overlay::Toast {
                 text: text.as_str(),
@@ -1811,12 +1827,110 @@ impl App {
     }
 
     fn sync_input_state(&mut self) {
-        let buttons = if self.save_state_menu.is_some() || self.theme_menu_selected.is_some() {
+        let buttons = if self.save_state_menu.is_some()
+            || self.theme_menu_selected.is_some()
+            || self.settings_dialog.is_some()
+        {
             GbaButton::empty()
         } else {
             self.keyboard_buttons | self.gamepad_buttons | self.gamepad_axis_buttons
         };
         self.gba.input.set_buttons(buttons);
+    }
+
+    /// A key pressed while a Settings binding waits for one.
+    fn capture_binding_key(&mut self, physical_key: &PhysicalKey) {
+        let PhysicalKey::Code(code) = physical_key else {
+            return;
+        };
+        if *code == KeyCode::Escape {
+            self.binding_capture = None;
+            self.request_redraw();
+            return;
+        }
+        if controls::is_reserved(*code) {
+            self.set_status(
+                "Esc, F-keys, Ctrl, Alt and the Windows key can't be game buttons",
+                overlay::ToastTone::Warning,
+            );
+            return;
+        }
+        self.finish_binding(controls::Input::Key(controls::key_name(*code)));
+    }
+
+    /// Give the waiting action `input`, taking it from whichever had it.
+    fn finish_binding(&mut self, input: controls::Input) {
+        let Some(action) = self.binding_capture.take() else {
+            return;
+        };
+        let shown = match &input {
+            controls::Input::Key(name) => controls::key_label(name),
+            controls::Input::Pad(index) => controls::pad_label(*index).to_string(),
+        };
+        if let Some(from) = self.controls.bind(action, input) {
+            self.set_status(
+                format!("{shown} moved from {} to {}", from.label(), action.label()),
+                overlay::ToastTone::Info,
+            );
+        }
+        self.save_controls();
+        self.request_redraw();
+    }
+
+    /// A bound key went down or up: press its GBA button, or hold fast forward.
+    fn apply_key_action(&mut self, action: controls::Action, key: String, pressed: bool) {
+        match action.button() {
+            Some(button) => {
+                if pressed {
+                    self.keyboard_buttons.insert(button);
+                } else {
+                    self.keyboard_buttons.remove(button);
+                }
+                self.sync_input_state();
+            }
+            None => self.set_fast_forward_key(&key, pressed),
+        }
+    }
+
+    /// A bound pad button went down or up. The caller syncs the input state.
+    fn apply_pad_action(&mut self, action: controls::Action, pressed: bool) {
+        match action.button() {
+            Some(button) => {
+                if pressed {
+                    self.gamepad_buttons.insert(button);
+                } else {
+                    self.gamepad_buttons.remove(button);
+                }
+            }
+            None => {
+                let was = self.fast_forward_held();
+                self.fast_forward_pad = pressed;
+                self.fast_forward_changed(was);
+            }
+        }
+    }
+
+    fn fast_forward_held(&self) -> bool {
+        !self.fast_forward_keys.is_empty() || self.fast_forward_pad
+    }
+
+    /// Fast forward runs while any of its inputs is held, so letting go of
+    /// one key while another is still down does not drop back to 1x.
+    fn set_fast_forward_key(&mut self, key: &str, held: bool) {
+        let was = self.fast_forward_held();
+        if held {
+            self.fast_forward_keys.insert(key.to_string());
+        } else {
+            self.fast_forward_keys.remove(key);
+        }
+        self.fast_forward_changed(was);
+    }
+
+    fn fast_forward_changed(&mut self, was: bool) {
+        let now = self.fast_forward_held();
+        if now != was {
+            self.set_speed_multiplier(if now { 4 } else { 1 });
+        }
     }
 
     fn recompute_gamepad_axis_buttons(&mut self) {
@@ -1873,14 +1987,21 @@ impl App {
 
             match event.event {
                 EventType::ButtonPressed(button, _) => {
-                    if let Some(mapped) = input_map::map_gamepad_button(button) {
-                        self.gamepad_buttons.insert(mapped);
+                    let Some(index) = controls::pad_index(button) else {
+                        continue;
+                    };
+                    if self.binding_capture.is_some() {
+                        self.finish_binding(controls::Input::Pad(index));
+                    } else if let Some(action) = self.controls.action_for_pad(index) {
+                        self.apply_pad_action(action, true);
                         changed = true;
                     }
                 }
                 EventType::ButtonReleased(button, _) => {
-                    if let Some(mapped) = input_map::map_gamepad_button(button) {
-                        self.gamepad_buttons.remove(mapped);
+                    let action = controls::pad_index(button)
+                        .and_then(|index| self.controls.action_for_pad(index));
+                    if let Some(action) = action {
+                        self.apply_pad_action(action, false);
                         changed = true;
                     }
                 }
@@ -1920,7 +2041,9 @@ impl App {
         // The Settings dialog is modal: presses are its own, releases still
         // reach the game so a button held when it opened is let go.
         if self.settings_dialog.is_some() && pressed {
-            if let Some(ui_key) = map_ui_key(logical_key) {
+            if self.binding_capture.is_some() {
+                self.capture_binding_key(physical_key);
+            } else if let Some(ui_key) = map_ui_key(logical_key) {
                 self.handle_settings_key(ui_key);
             }
             return;
@@ -1950,25 +2073,28 @@ impl App {
             return;
         }
 
-        if let Some(btn) = input_map::map_physical_key(physical_key) {
-            if pressed {
-                self.keyboard_buttons.insert(btn);
-            } else {
-                self.keyboard_buttons.remove(btn);
+        // With no cartridge in, Enter opens one rather than pressing Start.
+        if pressed && !self.rom_loaded && matches!(logical_key, Key::Named(NamedKey::Enter)) {
+            self.open_rom();
+            return;
+        }
+
+        // A key bound to the game belongs to the game: the single-key
+        // shortcuts below never see it. Without this, W (an R key by default)
+        // pressed R and opened the wallpaper picker at the same time.
+        if let PhysicalKey::Code(code) = physical_key {
+            let name = controls::key_name(*code);
+            if let Some(action) = self.controls.action_for_key(&name) {
+                self.apply_key_action(action, name, pressed);
+                return;
             }
-            self.sync_input_state();
         }
 
         // Handle emulator controls
         if pressed {
-            if !self.rom_loaded && matches!(logical_key, Key::Named(NamedKey::Enter)) {
-                self.open_rom();
-                return;
-            }
-
             match logical_key {
                 Key::Named(NamedKey::Tab) => {
-                    self.set_speed_multiplier(4);
+                    self.set_fast_forward_key("Tab", true);
                 }
                 Key::Named(NamedKey::Escape) => {
                     // Esc pauses, whatever the dashboard is doing. It used to
@@ -2084,7 +2210,7 @@ impl App {
                 _ => {}
             }
         } else if matches!(logical_key, Key::Named(NamedKey::Tab)) {
-            self.set_speed_multiplier(1);
+            self.set_fast_forward_key("Tab", false);
         }
     }
 

@@ -16,9 +16,13 @@ use super::widget::{self, Ui, CONTROL_PAD_X, TEXT_SCALE};
 /// Tab names, in order.
 pub const TABS: [&str; 5] = ["General", "Video", "Audio", "Dashboard", "Controls"];
 
+/// The index of the Controls tab.
+pub const CONTROLS_TAB: usize = 4;
+
 /// The most rows any tab has. The dialog is sized for this so it does not
-/// change height when switching tabs.
-pub const MAX_ROWS: usize = 8;
+/// change height when switching tabs. Controls has the most: eleven actions
+/// and a reset button.
+pub const MAX_ROWS: usize = 12;
 
 const ROW_H: i32 = 22;
 const TITLE_H: i32 = 30;
@@ -51,6 +55,9 @@ pub enum SettingId {
     StartExpanded,
     ExportSnapshot,
     Wallpaper,
+    /// The binding for `controls::ACTIONS[n]`.
+    Binding(u8),
+    ResetControls,
 }
 
 /// What a row shows and how it can be changed.
@@ -69,6 +76,12 @@ pub enum RowKind {
     Button(String),
     /// Read-only text, skipped by keyboard focus.
     Info(String),
+    /// The keys and pad buttons bound to an action. Pressing the row waits
+    /// for a new one; `listening` is that wait.
+    Binding {
+        text: String,
+        listening: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,6 +117,15 @@ impl Row {
         self
     }
 
+    /// Show the shortcut only when it works: see `MenuEntry::shortcut_when`.
+    pub fn shortcut_when(self, works: bool, keys: &'static str) -> Self {
+        if works {
+            self.shortcut(keys)
+        } else {
+            self
+        }
+    }
+
     fn focusable(&self) -> bool {
         self.id.is_some() && !matches!(self.kind, RowKind::Info(_))
     }
@@ -116,6 +138,8 @@ pub enum Edit {
     Choose(SettingId, usize),
     Slide(SettingId, f32),
     Press(SettingId),
+    /// Delete or Backspace on a binding row.
+    Clear(SettingId),
 }
 
 /// What the dialog wants the app to do after a frame or a key.
@@ -215,7 +239,13 @@ pub fn choice_fits(control: Rect, options: &[String]) -> bool {
 }
 
 /// Draw the dialog over whatever is already in the buffer.
-pub fn draw(ui: &mut Ui<'_, '_>, state: &mut DialogState, rows: &[Row]) -> Option<Outcome> {
+/// `hint` is the line at the bottom left, which says how this tab works.
+pub fn draw(
+    ui: &mut Ui<'_, '_>,
+    state: &mut DialogState,
+    rows: &[Row],
+    hint: &str,
+) -> Option<Outcome> {
     let window = ui.canvas.bounds();
     let layout = layout(window);
     if layout.dialog.is_empty() {
@@ -264,7 +294,7 @@ pub fn draw(ui: &mut Ui<'_, '_>, state: &mut DialogState, rows: &[Row]) -> Optio
     ui.canvas.text_in(
         layout.hint,
         Align::Left,
-        "Changes apply right away",
+        hint,
         TEXT_SCALE,
         ui.palette.ink_muted,
     );
@@ -337,6 +367,18 @@ fn draw_row(ui: &mut Ui<'_, '_>, rect: Rect, row: &Row, focused: bool) -> Option
             let w = (text_width(text, TEXT_SCALE) + CONTROL_PAD_X * 2).min(control.w);
             let button = Rect::new(control.x, control.y, w, control.h);
             widget::button(ui, button, text, enabled).then_some(Edit::Press(id))
+        }
+        RowKind::Binding { text, listening } => {
+            let (shown, colour) = if *listening {
+                ("Press a key or pad button...", ui.palette.accent)
+            } else if text.is_empty() {
+                ("Not set", ui.palette.danger)
+            } else {
+                (text.as_str(), ui.palette.ink)
+            };
+            ui.canvas
+                .text_in(control, Align::Left, shown, TEXT_SCALE, colour);
+            ui.input.clicked(rect).then_some(Edit::Press(id))
         }
         RowKind::Info(_) => None,
     }
@@ -422,7 +464,9 @@ pub fn handle_key(state: &mut DialogState, rows: &[Row], key: UiKey) -> Option<O
             let forward = key != UiKey::Left;
             let edit = match (&row.kind, key) {
                 (RowKind::Toggle(_), UiKey::Enter | UiKey::Space) => Edit::Toggle(id),
-                (RowKind::Button(_), UiKey::Enter | UiKey::Space) => Edit::Press(id),
+                (RowKind::Button(_) | RowKind::Binding { .. }, UiKey::Enter | UiKey::Space) => {
+                    Edit::Press(id)
+                }
                 (RowKind::Choice { options, selected }, _) if !options.is_empty() => {
                     let count = options.len();
                     let next = if forward {
@@ -439,6 +483,12 @@ pub fn handle_key(state: &mut DialogState, rows: &[Row], key: UiKey) -> Option<O
                 _ => return None,
             };
             return Some(Outcome::Edit(edit));
+        }
+        UiKey::Delete | UiKey::Backspace => {
+            let row = state.focus.and_then(|index| rows.get(index))?;
+            if let (Some(id), RowKind::Binding { .. }) = (row.id, &row.kind) {
+                return Some(Outcome::Edit(Edit::Clear(id)));
+            }
         }
         _ => {}
     }
@@ -563,7 +613,7 @@ mod tests {
         input.set_button(MouseButton::Left, false);
         let palette = theme::palette(0);
         let mut ui = Ui::new(&mut canvas, &input, palette);
-        draw(&mut ui, state, rows)
+        draw(&mut ui, state, rows, "hint")
     }
 
     #[test]
@@ -577,6 +627,57 @@ mod tests {
             Some(Outcome::Edit(Edit::Toggle(SettingId::StatusBar)))
         );
         assert_eq!(state.focus, Some(1));
+    }
+
+    fn binding_rows() -> Vec<Row> {
+        vec![
+            Row::new(
+                SettingId::Binding(0),
+                "Up",
+                RowKind::Binding {
+                    text: "Up  /  D-pad up".into(),
+                    listening: false,
+                },
+            ),
+            Row::new(
+                SettingId::ResetControls,
+                "Reset",
+                RowKind::Button("Reset to defaults".into()),
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_binding_row_waits_on_enter_and_clears_on_delete() {
+        let rows = binding_rows();
+        let mut state = DialogState {
+            tab: CONTROLS_TAB,
+            focus: Some(0),
+        };
+        assert_eq!(
+            handle_key(&mut state, &rows, UiKey::Enter),
+            Some(Outcome::Edit(Edit::Press(SettingId::Binding(0))))
+        );
+        assert_eq!(
+            handle_key(&mut state, &rows, UiKey::Delete),
+            Some(Outcome::Edit(Edit::Clear(SettingId::Binding(0))))
+        );
+        state.focus = Some(1);
+        assert_eq!(
+            handle_key(&mut state, &rows, UiKey::Backspace),
+            None,
+            "a button row has nothing to clear"
+        );
+    }
+
+    #[test]
+    fn clicking_a_binding_row_presses_it() {
+        let rows = binding_rows();
+        let mut state = DialogState::default();
+        assert_eq!(
+            click(&rows, &mut state, row_rect(&layout(WINDOW), 0)),
+            Some(Outcome::Edit(Edit::Press(SettingId::Binding(0))))
+        );
     }
 
     #[test]

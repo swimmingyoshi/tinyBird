@@ -48,8 +48,8 @@ export const ACTIONS = Object.freeze([
 /**
  * The bindings a fresh browser starts with.
  *
- * The keyboard half matches the desktop frontend so muscle memory carries
- * between the two. The gamepad half is the W3C "standard" layout, which is
+ * The desktop app starts with these same bindings and stores them in the same
+ * shape; its tests read this table, so change both together. The gamepad half is the W3C "standard" layout, which is
  * what a browser reports for essentially every modern controller:
  * 0-3 are the face buttons bottom/right/left/top, 4-7 the shoulders and
  * triggers, 8/9 select and start, 12-15 the d-pad.

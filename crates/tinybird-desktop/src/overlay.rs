@@ -28,6 +28,8 @@ pub enum ToastTone {
 pub struct HomeScreen<'a> {
     pub bios_loaded: bool,
     pub hovered_file: Option<&'a str>,
+    /// Move and A/B, L/R, Start: from the live bindings.
+    pub keys: &'a [String; 3],
 }
 
 pub struct PauseScreen<'a> {
@@ -3467,7 +3469,7 @@ pub fn draw_home_screen(buf: &mut [u32], buf_w: usize, buf_h: usize, screen: Hom
         buf_h,
         center_x,
         y,
-        "Move: arrows  A/B: Z/X",
+        &screen.keys[0],
         1,
         ink,
         panel_bg,
@@ -3480,7 +3482,7 @@ pub fn draw_home_screen(buf: &mut [u32], buf_w: usize, buf_h: usize, screen: Hom
             buf_h,
             center_x,
             y,
-            "Start: Enter",
+            &screen.keys[2],
             1,
             ink,
             panel_bg,
@@ -3492,7 +3494,7 @@ pub fn draw_home_screen(buf: &mut [u32], buf_w: usize, buf_h: usize, screen: Hom
             buf_h,
             center_x,
             y,
-            "L/R: A/S  Start: Enter",
+            &format!("{}  {}", screen.keys[1], screen.keys[2]),
             1,
             ink,
             panel_bg,

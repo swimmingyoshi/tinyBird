@@ -159,6 +159,16 @@ impl MenuEntry {
         self
     }
 
+    /// Show `shortcut` only when `works`: a key bound to the game does not
+    /// also run its shortcut, so the menu should not offer it.
+    pub fn shortcut_when(self, works: bool, shortcut: impl Into<String>) -> Self {
+        if works {
+            self.shortcut(shortcut)
+        } else {
+            self
+        }
+    }
+
     pub fn checked(mut self, checked: bool) -> Self {
         self.mark = Mark::Check(checked);
         self
