@@ -1,9 +1,9 @@
-//! The classic application shell: menu bar, status bar, and command dispatch.
+﻿//! The classic application shell: menu bar, status bar, and command dispatch.
 //!
 //! This is the conventional emulator frame that sits *around* the stream
 //! dashboard rather than replacing it. Every feature reachable by a function
 //! key is also reachable here by mouse, which is what makes the frontend
-//! discoverable — previously the only way to learn the controls was the README.
+//! discoverable â€” previously the only way to learn the controls was the README.
 //!
 //! The module is a child of the crate root so it can reach `App`'s private
 //! fields directly. Phase 7 of `docs/ARCHITECTURE.md` moves `App` itself into
@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use crate::settings::SAVE_STATE_SLOTS;
 use crate::ui::input::{MouseButton as UiMouseButton, UiInput, UiKey};
 use crate::ui::menubar::{self, Menu, MenuBarState, MenuEntry, UiCommand};
+use crate::ui::settings_dialog::{self, DialogState, Edit, Outcome, Row, RowKind, SettingId};
 use crate::ui::theme::{self, Palette, THEME_COUNT};
 use crate::ui::widget::Ui;
 use crate::ui::{
@@ -25,6 +26,8 @@ use crate::{overlay, App, SaveStateLoadResult};
 const SPEED_CHOICES: [u32; 3] = [1, 2, 4];
 /// Window scales offered in `Video > Window Scale`.
 const SCALE_CHOICES: [u32; 4] = [1, 2, 3, 4];
+/// How many recent ROMs the Settings dialog offers to remember.
+const RECENT_CHOICES: [usize; 3] = [5, 10, 20];
 /// Volume steps offered in `Audio > Volume`.
 const VOLUME_CHOICES: [u32; 6] = [0, 20, 40, 60, 80, 100];
 
@@ -419,7 +422,7 @@ impl App {
 
     // -------------------------------------------------------- command dispatch
 
-    /// Run one UI command. Every input path — menu, shortcut, dialog — funnels
+    /// Run one UI command. Every input path â€” menu, shortcut, dialog â€” funnels
     /// through here, so behaviour cannot drift between them.
     pub(crate) fn run_command(&mut self, command: UiCommand) {
         match command {
@@ -594,18 +597,7 @@ impl App {
             }
 
             // --- Tools ---
-            UiCommand::OpenSettings => {
-                // The full tabbed dialog is phase 5; until it lands, point at
-                // the file so the setting is still reachable.
-                match crate::settings::settings_path() {
-                    Some(path) => self.set_status(
-                        format!("Settings file: {}", path.display()),
-                        overlay::ToastTone::Info,
-                    ),
-                    None => self
-                        .set_status("No config directory available", overlay::ToastTone::Warning),
-                }
-            }
+            UiCommand::OpenSettings => self.open_settings(),
             UiCommand::ShowRomInfo => {
                 let info = match self.addon_snapshot.rom.as_ref() {
                     Some(rom) => format!(
@@ -852,7 +844,11 @@ impl App {
         self.ui_input
             .set_pointer(x.round() as i32, y.round() as i32);
         self.update_chrome_reveal();
-        if self.chrome_visible() || self.menu_state.is_open() || self.pause_menu_open() {
+        if self.chrome_visible()
+            || self.menu_state.is_open()
+            || self.pause_menu_open()
+            || self.settings_dialog.is_some()
+        {
             self.request_redraw();
         }
     }
@@ -882,6 +878,7 @@ impl App {
             && self.gba.state == tinybird_core::GbaState::Paused
             && self.save_state_menu.is_none()
             && self.theme_menu_selected.is_none()
+            && self.settings_dialog.is_none()
             && !self.menu_state.is_open()
     }
 
@@ -934,7 +931,8 @@ impl App {
             2 => UiCommand::OpenLoadStateManager,
             3 => UiCommand::OpenRom,
             4 => UiCommand::Reset,
-            5 => UiCommand::Exit,
+            5 => UiCommand::OpenSettings,
+            6 => UiCommand::Exit,
             _ => return,
         };
         self.run_command(command);
@@ -977,7 +975,7 @@ impl App {
 
     /// Whether the shell currently owns keyboard and pointer input.
     pub(crate) fn shell_capturing_input(&self) -> bool {
-        self.menu_state.is_open()
+        self.menu_state.is_open() || self.settings_dialog.is_some()
     }
 
     // ---------------------------------------------------------------- drawing
@@ -1054,6 +1052,385 @@ impl App {
 
         [rom, performance, audio, slot]
     }
+}
+
+// ------------------------------------------------------------ settings dialog
+
+impl App {
+    pub(crate) fn open_settings(&mut self) {
+        self.menu_state.close();
+        // Whatever the game was being told stops here; the dialog takes keys.
+        self.release_all_buttons();
+        let mut state = DialogState::default();
+        state.select_tab(0, &self.settings_rows(0));
+        self.settings_dialog = Some(state);
+        self.request_redraw();
+    }
+
+    fn close_settings(&mut self) {
+        self.settings_dialog = None;
+        self.request_redraw();
+    }
+
+    /// The rows of Settings tab `tab`, read from the live state every time.
+    pub(crate) fn settings_rows(&self, tab: usize) -> Vec<Row> {
+        let settings = self.settings.get();
+        let choice = |options: Vec<String>, selected: usize| RowKind::Choice { options, selected };
+        let labels = |count: u8, label: fn(u8) -> &'static str| {
+            (0..count).map(|i| label(i).to_string()).collect::<Vec<_>>()
+        };
+        match tab {
+            0 => {
+                let chrome = ChromeMode::ALL
+                    .iter()
+                    .position(|&mode| mode == settings.ui.chrome)
+                    .unwrap_or(0);
+                let recent = RECENT_CHOICES
+                    .iter()
+                    .position(|&n| n >= settings.ui.recent_limit)
+                    .unwrap_or(RECENT_CHOICES.len() - 1);
+                let file = crate::settings::settings_path()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|| "not saved: no config folder".to_string());
+                vec![
+                    Row::new(
+                        SettingId::MenuBar,
+                        "Menu bar",
+                        choice(
+                            ChromeMode::ALL
+                                .iter()
+                                .map(|m| m.label().to_string())
+                                .collect(),
+                            chrome,
+                        ),
+                    ),
+                    Row::new(
+                        SettingId::StatusBar,
+                        "Status bar",
+                        RowKind::Toggle(settings.ui.show_status_bar),
+                    ),
+                    Row::new(
+                        SettingId::ConfirmOverwrite,
+                        "Ask before overwrite",
+                        RowKind::Toggle(settings.ui.confirm_overwrite),
+                    ),
+                    Row::new(
+                        SettingId::PauseOnFocusLoss,
+                        "Pause in background",
+                        RowKind::Toggle(settings.ui.pause_on_focus_loss),
+                    ),
+                    Row::new(
+                        SettingId::RecentLimit,
+                        "Recent ROMs kept",
+                        choice(
+                            RECENT_CHOICES.iter().map(|n| n.to_string()).collect(),
+                            recent,
+                        ),
+                    ),
+                    Row::info(
+                        "BIOS",
+                        if self.gba.use_bios {
+                            "Loaded"
+                        } else {
+                            "Missing: add gba_bios.bin"
+                        },
+                    ),
+                    Row::info("Settings file", shorten_path(&file, 34)),
+                ]
+            }
+            1 => {
+                let scale = SCALE_CHOICES
+                    .iter()
+                    .position(|&n| n == settings.video.window_scale)
+                    .unwrap_or(0);
+                vec![
+                    Row::new(
+                        SettingId::WindowScale,
+                        "Window size",
+                        choice(
+                            SCALE_CHOICES.iter().map(|n| format!("{n}x")).collect(),
+                            scale,
+                        ),
+                    ),
+                    Row::new(
+                        SettingId::Fullscreen,
+                        "Fullscreen",
+                        RowKind::Toggle(self.fullscreen),
+                    )
+                    .shortcut("F9"),
+                    Row::new(
+                        SettingId::IntegerScaling,
+                        "Whole-pixel scaling",
+                        RowKind::Toggle(settings.video.integer_scaling),
+                    ),
+                    Row::new(
+                        SettingId::ColorCorrection,
+                        "LCD colours",
+                        RowKind::Toggle(self.color_correction),
+                    )
+                    .shortcut("C"),
+                    Row::new(
+                        SettingId::Hud,
+                        "Show HUD",
+                        RowKind::Toggle(self.show_overlay),
+                    )
+                    .shortcut("F1"),
+                ]
+            }
+            2 => vec![
+                Row::new(
+                    SettingId::Volume,
+                    "Volume",
+                    RowKind::Slider {
+                        value: self.volume,
+                        text: format!("{}%", (self.volume * 100.0).round() as u32),
+                    },
+                )
+                .shortcut("[ ]"),
+                Row::new(SettingId::Mute, "Mute", RowKind::Toggle(self.muted)).shortcut("M"),
+                Row::info("Fast forward", "Always silent"),
+            ],
+            3 => vec![
+                Row::new(
+                    SettingId::Theme,
+                    "Theme",
+                    choice(
+                        labels(THEME_COUNT, theme::theme_label),
+                        self.dashboard_theme as usize,
+                    ),
+                )
+                .shortcut("F12"),
+                Row::new(
+                    SettingId::Layout,
+                    "Layout",
+                    choice(
+                        labels(
+                            overlay::DASHBOARD_LAYOUT_COUNT,
+                            overlay::dashboard_layout_label,
+                        ),
+                        self.dashboard_layout as usize,
+                    ),
+                ),
+                Row::new(
+                    SettingId::GameSize,
+                    "Game size",
+                    choice(
+                        labels(
+                            overlay::GAME_PREVIEW_SIZE_COUNT,
+                            overlay::game_preview_size_label,
+                        ),
+                        self.game_preview_size as usize,
+                    ),
+                )
+                .shortcut("F7"),
+                Row::new(
+                    SettingId::SidePanel,
+                    "Side panel",
+                    choice(
+                        labels(
+                            overlay::SIDE_PANEL_SIZE_COUNT,
+                            overlay::side_panel_size_label,
+                        ),
+                        self.side_panel_size as usize,
+                    ),
+                ),
+                Row::new(
+                    SettingId::StartExpanded,
+                    "Open on launch",
+                    RowKind::Toggle(settings.dashboard.start_expanded),
+                ),
+                Row::new(
+                    SettingId::ExportSnapshot,
+                    "Export JSON",
+                    RowKind::Toggle(settings.dashboard.export_snapshot),
+                ),
+                Row::new(
+                    SettingId::Wallpaper,
+                    "Wallpaper",
+                    RowKind::Button("Choose...".to_string()),
+                )
+                .shortcut("W"),
+            ],
+            _ => {
+                let mut rows: Vec<Row> = crate::input_map::KEYBOARD_CONTROLS
+                    .iter()
+                    .map(|(button, keys, _)| Row::info(button, *keys))
+                    .collect();
+                rows.push(Row::info("Gamepad", "Works when plugged in"));
+                rows
+            }
+        }
+    }
+
+    /// Run a key through the open dialog.
+    pub(crate) fn handle_settings_key(&mut self, key: UiKey) {
+        let Some(mut state) = self.settings_dialog else {
+            return;
+        };
+        let rows = self.settings_rows(state.tab);
+        let outcome = settings_dialog::handle_key(&mut state, &rows, key);
+        let rows = self.settings_rows(state.tab);
+        settings_dialog::settle_focus(&mut state, &rows);
+        self.settings_dialog = Some(state);
+        if let Some(outcome) = outcome {
+            self.apply_settings_outcome(outcome);
+        }
+        self.request_redraw();
+    }
+
+    /// Act on what the dialog asked for, then keep its focus on a real row.
+    pub(crate) fn apply_settings_outcome(&mut self, outcome: Outcome) {
+        match outcome {
+            Outcome::Close => {
+                self.close_settings();
+                return;
+            }
+            Outcome::Edit(edit) => self.apply_settings_edit(edit),
+        }
+        if let Some(mut state) = self.settings_dialog {
+            let rows = self.settings_rows(state.tab);
+            settings_dialog::settle_focus(&mut state, &rows);
+            self.settings_dialog = Some(state);
+        }
+        self.request_redraw();
+    }
+
+    /// Apply one change. Where a menu command does the same thing, use it, so
+    /// the dialog and the menus cannot disagree about what a setting does.
+    fn apply_settings_edit(&mut self, edit: Edit) {
+        let command = match edit {
+            Edit::Choose(SettingId::MenuBar, i) => {
+                UiCommand::SetChromeMode(ChromeMode::ALL[i % ChromeMode::ALL.len()])
+            }
+            Edit::Choose(SettingId::WindowScale, i) => {
+                UiCommand::SetWindowScale(SCALE_CHOICES[i % SCALE_CHOICES.len()])
+            }
+            Edit::Choose(SettingId::Theme, i) => UiCommand::SetTheme(i as u8),
+            Edit::Choose(SettingId::Layout, i) => UiCommand::SetDashboardLayout(i as u8),
+            Edit::Choose(SettingId::GameSize, i) => UiCommand::SetGameSize(i as u8),
+            Edit::Choose(SettingId::SidePanel, i) => UiCommand::SetSidePanelWidth(i as u8),
+            Edit::Toggle(SettingId::Fullscreen) => UiCommand::ToggleFullscreen,
+            Edit::Toggle(SettingId::IntegerScaling) => UiCommand::ToggleIntegerScaling,
+            Edit::Toggle(SettingId::ColorCorrection) => UiCommand::ToggleColorCorrection,
+            Edit::Toggle(SettingId::Hud) => UiCommand::ToggleHud,
+            Edit::Toggle(SettingId::Mute) => UiCommand::ToggleMute,
+            Edit::Toggle(SettingId::ExportSnapshot) => UiCommand::ToggleSnapshotExport,
+            Edit::Press(SettingId::Wallpaper) => UiCommand::ChooseWallpaper,
+            Edit::Slide(SettingId::Volume, value) => {
+                // Whole 5% steps, so a drag lands on numbers people recognise.
+                self.apply_volume((value * 20.0).round() / 20.0);
+                return;
+            }
+            Edit::Toggle(SettingId::StatusBar) => {
+                let ui = &mut self.settings.edit().ui;
+                ui.show_status_bar = !ui.show_status_bar;
+                return;
+            }
+            Edit::Toggle(SettingId::ConfirmOverwrite) => {
+                let ui = &mut self.settings.edit().ui;
+                ui.confirm_overwrite = !ui.confirm_overwrite;
+                return;
+            }
+            Edit::Toggle(SettingId::PauseOnFocusLoss) => {
+                let ui = &mut self.settings.edit().ui;
+                ui.pause_on_focus_loss = !ui.pause_on_focus_loss;
+                return;
+            }
+            Edit::Toggle(SettingId::StartExpanded) => {
+                let dashboard = &mut self.settings.edit().dashboard;
+                dashboard.start_expanded = !dashboard.start_expanded;
+                return;
+            }
+            Edit::Choose(SettingId::RecentLimit, i) => {
+                let limit = RECENT_CHOICES[i % RECENT_CHOICES.len()];
+                let settings = self.settings.edit();
+                settings.ui.recent_limit = limit;
+                settings.recent_roms.truncate(limit);
+                return;
+            }
+            // A pairing no row produces, such as a toggle on a choice row.
+            _ => return,
+        };
+        self.run_command(command);
+    }
+
+    /// Snapshot what the dialog needs to draw, or `None` when it is closed.
+    pub(crate) fn build_settings_frame(&self) -> Option<SettingsFrameData> {
+        let state = self.settings_dialog?;
+        Some(SettingsFrameData {
+            palette: *theme::palette(self.dashboard_theme),
+            rows: self.settings_rows(state.tab),
+        })
+    }
+
+    /// Pause when the window goes to the background, if asked to, and resume
+    /// on return only if that is what paused it.
+    pub(crate) fn on_focus_changed(&mut self, focused: bool) {
+        use tinybird_core::GbaState;
+        if !focused {
+            self.release_all_buttons();
+            if self.settings.get().ui.pause_on_focus_loss
+                && self.rom_loaded
+                && self.gba.state == GbaState::Running
+            {
+                self.toggle_pause();
+                self.paused_by_focus = true;
+            }
+        } else if std::mem::take(&mut self.paused_by_focus) && self.gba.state == GbaState::Paused {
+            self.toggle_pause();
+        }
+        self.request_redraw();
+    }
+}
+
+/// Keep the end of a long path, which is the part that says where it is.
+fn shorten_path(path: &str, max_chars: usize) -> String {
+    let count = path.chars().count();
+    if count <= max_chars {
+        return path.to_string();
+    }
+    let tail: String = path.chars().skip(count - (max_chars - 3)).collect();
+    format!("...{tail}")
+}
+
+/// Everything the Settings dialog draws from, built before the surface borrow.
+pub(crate) struct SettingsFrameData {
+    palette: Palette,
+    rows: Vec<Row>,
+}
+
+impl SettingsFrameData {
+    pub(crate) fn borrow<'a>(
+        &'a self,
+        input: &'a UiInput,
+        state: &'a mut DialogState,
+    ) -> SettingsFrame<'a> {
+        SettingsFrame {
+            palette: &self.palette,
+            rows: &self.rows,
+            input,
+            state,
+        }
+    }
+}
+
+pub(crate) struct SettingsFrame<'a> {
+    palette: &'a Palette,
+    rows: &'a [Row],
+    input: &'a UiInput,
+    state: &'a mut DialogState,
+}
+
+/// Paint the Settings dialog over the whole window, chrome included.
+pub(crate) fn draw_settings(
+    buffer: &mut [u32],
+    win_w: usize,
+    win_h: usize,
+    frame: &mut SettingsFrame<'_>,
+) -> Option<Outcome> {
+    let mut canvas = Canvas::new(buffer, win_w, win_h);
+    let mut ui = Ui::new(&mut canvas, frame.input, frame.palette);
+    settings_dialog::draw(&mut ui, frame.state, frame.rows)
 }
 
 /// Owned chrome data for one frame, produced by [`App::build_chrome_frame`].

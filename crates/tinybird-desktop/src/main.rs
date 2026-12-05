@@ -35,6 +35,7 @@ use tinybird_core::{Color, Framebuffer, Gba, GbaButton, GbaState, CLOCK_SPEED, C
 use settings::SettingsStore;
 use ui::input::{Modifiers, MouseButton as UiMouseButton, UiInput, UiKey};
 use ui::menubar::{MenuBarState, UiCommand};
+use ui::settings_dialog;
 
 const SCREEN_WIDTH: u32 = 240;
 const SCREEN_HEIGHT: u32 = 160;
@@ -187,6 +188,15 @@ struct StatusMessage {
 /// This was a nine-element tuple threaded through the presentation path, which
 /// made the already-long `present_buffer` signature unreadable and every call
 /// site position-sensitive.
+/// What a drawn frame asks the app to do once the surface is released.
+#[derive(Default)]
+struct FrameOutput {
+    /// A command from the menu bar.
+    command: Option<UiCommand>,
+    /// A change or a close from the Settings dialog.
+    settings: Option<ui::settings_dialog::Outcome>,
+}
+
 struct AddonPanelParams<'a> {
     snapshot: &'a tinybird_games::StreamSnapshot,
     sprites: &'a pokemon_assets::PokemonSpriteStore,
@@ -244,6 +254,11 @@ struct App {
     /// Row selected in the pause menu; reset to Resume each time it opens.
     pause_selected: usize,
     theme_menu_selected: Option<u8>,
+    /// The Settings dialog, when it is open.
+    settings_dialog: Option<ui::settings_dialog::DialogState>,
+    /// Set when losing focus paused the game, so regaining it resumes only
+    /// what it paused and never a game the player paused themselves.
+    paused_by_focus: bool,
     fullscreen: bool,
     hovered_file: Option<PathBuf>,
     status_message: Option<StatusMessage>,
@@ -359,6 +374,8 @@ impl App {
             save_state_menu: None,
             pause_selected: 0,
             theme_menu_selected: None,
+            settings_dialog: None,
+            paused_by_focus: false,
             fullscreen: video.fullscreen,
             hovered_file: None,
             status_message: None,
@@ -824,10 +841,11 @@ impl App {
         };
         let slot = menu.selected_slot;
         let mode = menu.mode;
-        let confirm_overwrite = menu.confirm_overwrite;
+        // Already confirmed, or the player turned the question off.
+        let confirmed = menu.confirm_overwrite || !self.settings.get().ui.confirm_overwrite;
         match mode {
             overlay::SaveStateMenuMode::Save => {
-                if self.save_state_slot_exists(slot) && !confirm_overwrite {
+                if self.save_state_slot_exists(slot) && !confirmed {
                     if let Some(menu) = self.save_state_menu.as_mut() {
                         menu.confirm_overwrite = true;
                     }
@@ -1264,6 +1282,11 @@ impl App {
         // Built before the field borrows below, so the `&self` borrow they take
         // has ended by the time `surface` and `menu_state` are borrowed mutably.
         let mut chrome_frame = self.build_chrome_frame();
+        let settings_frame = self.build_settings_frame();
+        // While the dialog is open the menu bar is drawn but deaf, so a click
+        // meant for the dialog cannot also open a menu underneath it.
+        let inert = UiInput::new();
+        let dialog_open = self.settings_dialog.is_some();
         let integer_scaling = self.settings.get().video.integer_scaling;
 
         if !self.rom_loaded {
@@ -1275,13 +1298,18 @@ impl App {
                 text: text.as_str(),
                 tone: *tone,
             });
+            let chrome_input = if dialog_open { &inert } else { &self.ui_input };
             let mut chrome = chrome_frame
                 .as_mut()
-                .map(|frame| frame.borrow(&self.ui_input, &mut self.menu_state));
+                .map(|frame| frame.borrow(chrome_input, &mut self.menu_state));
+            let mut settings = settings_frame
+                .as_ref()
+                .zip(self.settings_dialog.as_mut())
+                .map(|(frame, state)| frame.borrow(&self.ui_input, state));
             let Some(surface) = self.surface.as_mut() else {
                 return;
             };
-            let command = Self::present_buffer(
+            let output = Self::present_buffer(
                 surface,
                 self.surface_size,
                 None,
@@ -1295,8 +1323,9 @@ impl App {
                 None,
                 toast,
                 chrome.as_mut(),
+                settings.as_mut(),
             );
-            self.finish_frame(command);
+            self.finish_frame(output);
             return;
         }
 
@@ -1338,13 +1367,18 @@ impl App {
             text: text.as_str(),
             tone: *tone,
         });
+        let chrome_input = if dialog_open { &inert } else { &self.ui_input };
         let mut chrome = chrome_frame
             .as_mut()
-            .map(|frame| frame.borrow(&self.ui_input, &mut self.menu_state));
+            .map(|frame| frame.borrow(chrome_input, &mut self.menu_state));
+        let mut settings = settings_frame
+            .as_ref()
+            .zip(self.settings_dialog.as_mut())
+            .map(|(frame, state)| frame.borrow(&self.ui_input, state));
         let Some(surface) = self.surface.as_mut() else {
             return;
         };
-        let command = Self::present_buffer(
+        let output = Self::present_buffer(
             surface,
             self.surface_size,
             Some(framebuffer),
@@ -1358,14 +1392,25 @@ impl App {
             theme_menu,
             toast,
             chrome.as_mut(),
+            settings.as_mut(),
         );
-        self.finish_frame(command);
+        self.finish_frame(output);
     }
 
     /// End-of-frame housekeeping: run whatever the menu produced, then clear
     /// the edge-triggered input so the next frame starts clean.
-    fn finish_frame(&mut self, command: Option<UiCommand>) {
+    fn finish_frame(&mut self, output: FrameOutput) {
+        let FrameOutput { command, settings } = output;
         self.ui_input.end_frame();
+        if let Some(outcome) = settings {
+            self.apply_settings_outcome(outcome);
+        } else if let Some(mut state) = self.settings_dialog {
+            // A tab clicked this frame leaves focus unset until the new tab's
+            // rows exist; place it now.
+            let rows = self.settings_rows(state.tab);
+            settings_dialog::settle_focus(&mut state, &rows);
+            self.settings_dialog = Some(state);
+        }
         // A menu opened by mouse also has to drop held buttons; the keyboard
         // path does this itself, but a click only becomes visible here.
         if self.shell_capturing_input() && !self.keyboard_buttons.is_empty() {
@@ -1404,19 +1449,20 @@ impl App {
         theme_menu: Option<overlay::ThemeMenu>,
         toast: Option<overlay::Toast<'_>>,
         mut chrome: Option<&mut shell::ChromeFrame<'_>>,
-    ) -> Option<UiCommand> {
+        settings: Option<&mut shell::SettingsFrame<'_>>,
+    ) -> FrameOutput {
         if surface_size.0 == 0 || surface_size.1 == 0 {
-            return None;
+            return FrameOutput::default();
         }
 
         let Ok(mut buffer) = surface.buffer_mut() else {
-            return None;
+            return FrameOutput::default();
         };
 
         let win_w = buffer.width().get() as usize;
         let win_h = buffer.height().get() as usize;
         if win_w == 0 || win_h == 0 {
-            return None;
+            return FrameOutput::default();
         }
 
         let content = match &chrome {
@@ -1493,10 +1539,13 @@ impl App {
         let command = chrome
             .as_mut()
             .and_then(|frame| shell::draw_chrome(&mut buffer, win_w, win_h, frame));
+        // Last, so the dialog sits over the chrome as well as the game.
+        let settings =
+            settings.and_then(|frame| shell::draw_settings(&mut buffer, win_w, win_h, frame));
 
         Self::normalize_softbuffer_pixels(&mut buffer);
         let _ = buffer.present();
-        command
+        FrameOutput { command, settings }
     }
 
     /// Where the 240x160 game image lands inside a content area of `w` x `h`.
@@ -1868,6 +1917,14 @@ impl App {
             }
             return;
         }
+        // The Settings dialog is modal: presses are its own, releases still
+        // reach the game so a button held when it opened is let go.
+        if self.settings_dialog.is_some() && pressed {
+            if let Some(ui_key) = map_ui_key(logical_key) {
+                self.handle_settings_key(ui_key);
+            }
+            return;
+        }
 
         // The classic shell gets first refusal. This has to happen *before* the
         // button mapping below, otherwise navigating an open menu with the
@@ -2126,6 +2183,7 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 self.on_cursor_moved(position.x, position.y);
             }
+            WindowEvent::Focused(focused) => self.on_focus_changed(focused),
             WindowEvent::CursorLeft { .. } => {
                 self.on_cursor_left();
             }

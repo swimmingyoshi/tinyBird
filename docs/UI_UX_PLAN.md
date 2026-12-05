@@ -233,7 +233,11 @@ Each is independently shippable and leaves `cargo check` green.
    data, one renderer, one hit-tester, emitting `UiCommand`. Mouse and keyboard
    navigation both covered by tests that drive a real draw pass.
 7. **`ui/dialog.rs`** — modal stack, then port the existing save-state and theme
-   menus onto it, then add the Settings dialog. **Next up.**
+   menus onto it, then add the Settings dialog. **Settings dialog done** as
+   `ui/settings_dialog.rs`: rows built from live state each frame, changes
+   applied through the menu commands, no OK/Cancel. Still open: the modal
+   stack, the Input tab's rebinding (the Controls tab is read-only), and the
+   Paths tab (`settings.paths` is stored but nothing reads it yet).
 8. ~~**Single-path composition**~~ — **done.** `blit_game` +
    `compose_layers`, called once. `game_dest_rect` is pure and tested.
 9. **Retire the duplicated primitives in `overlay.rs`** — port its draw
